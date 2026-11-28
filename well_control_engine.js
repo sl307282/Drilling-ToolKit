@@ -32,7 +32,7 @@
     },
     BARITE: {
       MAX_MUD_WEIGHT_PPG: 35.8,
-      COEFFICIENT: 1490,
+      COEFFICIENT: 1470,
       SACK_WEIGHT_LB: 100,
       SACK_WEIGHT_KG: 45.3592,
       SURFACE_RESERVE_PERCENT: 20
@@ -610,6 +610,43 @@
   }
 
   /**
+   * Compute Subsea Riser Margin & BHP Loss for any mud weight (OMW or KMW).
+   * All depths in meters RKB; densities in ppg; 0.170604 = 0.052 * 3.28084 psi/m per ppg.
+   */
+  function computeSubseaRiserMargin(params) {
+    const p = params || {};
+    const mwPpg = parseFloat(p.mwPpg) || 0;
+    const swPpg = parseFloat(p.seawaterDensityPpg) || 0;
+    const waterDepthM = parseFloat(p.waterDepthM) || 0;
+    const airGapM = parseFloat(p.airGapM) || 0;
+    const riserLengthM = parseFloat(p.riserLengthM) || 0;
+    const holeTvdM = parseFloat(p.holeTvdM) || 0;
+    const PSI_PER_M_PPG = 0.170604;
+
+    const hasWdOrAg = (p.waterDepthM !== undefined && p.waterDepthM !== null && Number.isFinite(parseFloat(p.waterDepthM))) ||
+      (p.airGapM !== undefined && p.airGapM !== null && Number.isFinite(parseFloat(p.airGapM)));
+    const riserHeightM = hasWdOrAg ? (waterDepthM + airGapM) : riserLengthM;
+
+    const lossPsi = PSI_PER_M_PPG * ((mwPpg * riserHeightM) - (swPpg * waterDepthM));
+    if (lossPsi <= 0) {
+      return {
+        riserHeightM,
+        lossPsi: 0,
+        deltaBhpPsi: 0,
+        riserMarginPpg: 0
+      };
+    }
+    const belowRiserTvdM = holeTvdM - riserHeightM;
+    const riserMarginPpg = belowRiserTvdM > 0 ? (lossPsi / (PSI_PER_M_PPG * belowRiserTvdM)) : 0;
+    return {
+      riserHeightM,
+      lossPsi,
+      deltaBhpPsi: -lossPsi,
+      riserMarginPpg
+    };
+  }
+
+  /**
    * Calculate Full Kill Sheet Parameters
    */
   function calculateKillSheet(inputs, options) {
@@ -687,12 +724,31 @@
     } else if (kmwUsed > omw) {
       baritePer100Bbl = CFG.BARITE.COEFFICIENT * (kmwUsed - omw) / (CFG.BARITE.MAX_MUD_WEIGHT_PPG - kmwUsed);
     }
+    const bariteSacksPer100BblDisplay = baritePer100Bbl > 0 ? (Math.ceil(baritePer100Bbl * 100 - 1e-9) / 100) : 0;
 
-    const defaultVolToMix = (parseFloat(inputs.stringVolume) || 0) + (parseFloat(inputs.annularVolume) || 0);
-    const reserveMultiplier = inputs.addSurfaceReserve ? (1 + (CFG.BARITE.SURFACE_RESERVE_PERCENT / 100)) : 1.0;
-    const volToMix = (parseFloat(inputs.customVolumeToMix) || defaultVolToMix) * reserveMultiplier;
-    const totalBariteSacks = baritePer100Bbl * (volToMix / 100);
-    const totalBariteTonnes = totalBariteSacks * (CFG.BARITE.SACK_WEIGHT_KG / 1000);
+    const parseOptNum = (v) => {
+      if (v === undefined || v === null || v === '') return NaN;
+      const n = parseFloat(v);
+      return Number.isFinite(n) ? n : NaN;
+    };
+    const killSysVol = parseOptNum(inputs.killSystemVolume !== undefined ? inputs.killSystemVolume : inputs.killSystemVolume_bbl);
+    const totalSysVol = parseOptNum(inputs.totalSystemVolume !== undefined ? inputs.totalSystemVolume : inputs.totalSystemVolume_bbl);
+    const strVol = parseOptNum(inputs.stringVolume !== undefined ? inputs.stringVolume : inputs.stringVolume_bbl);
+    const annVol = parseOptNum(inputs.annularVolume !== undefined ? inputs.annularVolume : inputs.annulusVolume_bbl);
+    const customVol = parseOptNum(inputs.customVolumeToMix);
+    const defaultVolToMix = Number.isFinite(killSysVol)
+      ? killSysVol
+      : (Number.isFinite(totalSysVol)
+          ? totalSysVol
+          : ((Number.isFinite(strVol) ? strVol : 0) + (Number.isFinite(annVol) ? annVol : 0)));
+    const baseVolumeBbl = (Number.isFinite(customVol) && customVol > 0) ? customVol : defaultVolToMix;
+    const useSurfaceReserve = inputs.addSurfaceReserve !== undefined
+      ? !!inputs.addSurfaceReserve
+      : (inputs.addReserve !== undefined ? !!inputs.addReserve : false);
+    const reserveMultiplier = useSurfaceReserve ? (1 + (CFG.BARITE.SURFACE_RESERVE_PERCENT / 100)) : 1.0;
+    const volToMix = baseVolumeBbl * reserveMultiplier;
+    const totalBariteSacks = (baritePer100Bbl > 0 && volToMix > 0) ? Math.ceil(baritePer100Bbl * (volToMix / 100)) : 0;
+    const totalBariteTonnes = totalBariteSacks * 100 / 2204.62;
 
     // 9. Kick Classification
     const pitGain = parseFloat(inputs.pitGain) || 0;
@@ -731,8 +787,11 @@
     }
 
     // 11. Subsea Margins (Only for SUBSEA_FLOATER)
+    let riserHeightM = 0;
     let riserMarginPpg = 0;
+    let riserMarginWithKmwPpg = 0;
     let bhpReductionPsi = 0;
+    let deltaBhpPsi = 0;
     let subseaDisconnectWarning = '';
     const rawWd = inputs.waterDepth !== undefined ? inputs.waterDepth : inputs.waterDepth_m;
     const parsedWd = parseFloat(rawWd);
@@ -747,17 +806,33 @@
 
     const rawSw = inputs.seawaterDensity !== undefined ? inputs.seawaterDensity : inputs.seawaterDensity_ppg;
     const parsedSw = parseFloat(rawSw);
-    const seawaterDensity = Number.isFinite(parsedSw) ? parsedSw : (CFG.DEFAULT_SEAWATER_DENSITY_PPG || 8.6);
+    const seawaterDensity = Number.isFinite(parsedSw) ? parsedSw : (CFG.DEFAULT_SEAWATER_DENSITY_PPG || 8.55);
 
     const waterDepthFt = waterDepthM * M_TO_FT;
     const airGapFt = airGapM * M_TO_FT;
 
     if (!isSurface) {
-      if (holeTVD > waterDepthM && (holeTVD - waterDepthM) > 0) {
-        riserMarginPpg = (waterDepthM * (omw - seawaterDensity)) / (holeTVD - waterDepthM);
-      }
-      // BHP reduction when disconnecting riser
-      bhpReductionPsi = Math.max(0, (FACTOR_US * (omw - seawaterDensity) * waterDepthFt) + (FACTOR_US * omw * airGapFt));
+      const omwMargin = computeSubseaRiserMargin({
+        mwPpg: omw,
+        seawaterDensityPpg: seawaterDensity,
+        waterDepthM,
+        airGapM,
+        riserLengthM: Number.isFinite(parsedRiser) ? parsedRiser : (waterDepthM + airGapM),
+        holeTvdM: holeTVD
+      });
+      const kmwMargin = computeSubseaRiserMargin({
+        mwPpg: kmwUsed,
+        seawaterDensityPpg: seawaterDensity,
+        waterDepthM,
+        airGapM,
+        riserLengthM: Number.isFinite(parsedRiser) ? parsedRiser : (waterDepthM + airGapM),
+        holeTvdM: holeTVD
+      });
+      riserHeightM = omwMargin.riserHeightM;
+      riserMarginPpg = omwMargin.riserMarginPpg;
+      riserMarginWithKmwPpg = kmwMargin.riserMarginPpg;
+      bhpReductionPsi = omwMargin.lossPsi;
+      deltaBhpPsi = omwMargin.deltaBhpPsi;
 
       subseaDisconnectWarning = bhpReductionPsi > 200
         ? 'Unlatching LMRP reduces BHP by ' + Math.round(bhpReductionPsi) + ' psi (' + riserMarginPpg.toFixed(2) + ' ppg equivalent). Ensure well is properly shut-in or weighted pill is spotted before disconnect.'
@@ -805,8 +880,10 @@
       kmwVsLotStatus,
       baritePer100Bbl,
       bariteSacksPer100Bbl: baritePer100Bbl,
+      bariteSacksPer100BblDisplay,
       bariteLimitExceeded: bariteError,
       bariteError,
+      baseVolumeBbl,
       volToMix,
       volToMix_bbl: volToMix,
       totalBariteSacks,
@@ -819,9 +896,12 @@
       kickToleranceBbl,
       waterDepthM,
       airGapM,
+      riserHeightM,
       seawaterDensity,
       riserMarginPpg,
+      riserMarginWithKmwPpg,
       bhpReductionPsi,
+      deltaBhpPsi,
       kickData: {
         influxHeight_ft: influxHeightFt,
         influxGradient_psi_ft: influxGradientPsiFt,
@@ -838,8 +918,11 @@
       subseaMargins: {
         waterDepthFt,
         airGapFt,
+        riserHeightM,
         riserMarginPpg,
+        riserMarginWithKmwPpg,
         bhpReductionPsi,
+        deltaBhpPsi,
         disconnectWarning: subseaDisconnectWarning
       }
     };
@@ -2097,6 +2180,7 @@
     guardWithRiserElevationInput,
     migrateSubseaRiserInputs,
     validateWellControlInputs,
+    computeSubseaRiserMargin,
     getPressureStatus,
     calculateKillSheet,
     generateStepDownSchedule

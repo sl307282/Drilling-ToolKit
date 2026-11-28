@@ -137,8 +137,8 @@ assert.strictEqual(killResults.maaspAfterKillRounded.toFixed(2), '682.41', `MAAS
 console.log(`MAASP After Kill (exact): ${killResults.maaspAfterKillExact.toFixed(2)} psi (Expected: ~815.29 psi)`);
 assert.ok(Math.abs(killResults.maaspAfterKillExact - 815.29) <= 0.05, `MAASP after kill (exact) expected ~815.29, got ${killResults.maaspAfterKillExact.toFixed(2)}`);
 
-console.log(`Barite: ${killResults.baritePer100Bbl.toFixed(2)} sk/100 bbl (Expected: 11.37 sk/100 bbl)`);
-assert.strictEqual(killResults.baritePer100Bbl.toFixed(2), '11.37', `Barite sacks expected 11.37, got ${killResults.baritePer100Bbl.toFixed(2)}`);
+console.log(`Barite: ${killResults.baritePer100Bbl.toFixed(2)} sk/100 bbl (Expected: 11.22 sk/100 bbl)`);
+assert.strictEqual(killResults.baritePer100Bbl.toFixed(2), '11.22', `Barite sacks expected 11.22, got ${killResults.baritePer100Bbl.toFixed(2)}`);
 
 console.log('PASSED: Baseline calculations match Section 9 specifications exactly!\n');
 
@@ -418,11 +418,11 @@ assert.ok(Math.abs(surfaceKillResults.maaspAfterKillExact - 815.29) <= 0.05);
 console.log(`Surface Extra Overbalance: ${Math.round(surfaceKillResults.extraOverbalancePsi)} psi (Expected: ~159 psi)`);
 assert.ok(Math.abs(surfaceKillResults.extraOverbalancePsi - 159.45) <= 1.0);
 
-console.log(`Surface Barite: ${surfaceKillResults.baritePer100Bbl.toFixed(2)} sk/100 bbl (Expected: 11.37 sk/100 bbl)`);
-assert.strictEqual(surfaceKillResults.baritePer100Bbl.toFixed(2), '11.37');
+console.log(`Surface Barite: ${surfaceKillResults.baritePer100Bbl.toFixed(2)} sk/100 bbl (Expected: 11.22 sk/100 bbl)`);
+assert.strictEqual(surfaceKillResults.baritePer100Bbl.toFixed(2), '11.22');
 
-console.log(`Surface Total Barite: ${Math.round(surfaceKillResults.totalBariteSacks)} sk (Expected: ~1453 sk)`);
-assert.ok(Math.abs(surfaceKillResults.totalBariteSacks - 1453) <= 2);
+console.log(`Surface Total Barite: ${Math.round(surfaceKillResults.totalBariteSacks)} sk (Expected: ~1434 sk)`);
+assert.ok(Math.abs(surfaceKillResults.totalBariteSacks - 1434) <= 2);
 
 // Surface Validation (4 warnings, 0 errors)
 const surfaceAlerts = WellControlEngine.validateWellControlInputs(surfaceKillInputs);
@@ -1326,6 +1326,86 @@ assert.strictEqual(ksZeroAg.airGapM, 0, 'airGap=0 respected in Kill Sheet');
 assert.strictEqual(ksZeroAg.waterDepthM, 1000, 'waterDepth=1000 read in Kill Sheet');
 
 console.log('PASSED: Subsea With-Riser derivation, validation, migration & Kill Sheet parity verified!\n');
+
+// -----------------------------------------------------------------
+// TEST 15: SUBSEA RISER MARGIN & BARITE MIXING VOLUME / TONNES FIXES
+// -----------------------------------------------------------------
+console.log('--- TEST 15: Subsea Riser Margin (OMW & KMW) & Barite Mixing ---');
+
+// 15.1 Riser Margin unit helper + 12.25" case (OMW 9.2, KMW 9.5, SW 8.55, WD 1000, AG 25, Hole TVD 6000)
+const rmOmw = WellControlEngine.computeSubseaRiserMargin({
+  mwPpg: 9.2, seawaterDensityPpg: 8.55, waterDepthM: 1000, airGapM: 25, holeTvdM: 6000
+});
+assert.strictEqual(rmOmw.lossPsi.toFixed(1), '150.1', 'Loss psi expected 150.1');
+assert.strictEqual(rmOmw.deltaBhpPsi.toFixed(1), '-150.1', 'Delta BHP expected -150.1');
+assert.strictEqual(rmOmw.riserMarginPpg.toFixed(3), '0.177', 'Riser margin OMW 3-dec expected 0.177');
+assert.strictEqual(rmOmw.riserMarginPpg.toFixed(2), '0.18', 'Riser margin OMW 2-dec expected 0.18');
+
+const rmKmw = WellControlEngine.computeSubseaRiserMargin({
+  mwPpg: 9.5, seawaterDensityPpg: 8.55, waterDepthM: 1000, airGapM: 25, holeTvdM: 6000
+});
+assert.strictEqual(rmKmw.riserMarginPpg.toFixed(3), '0.239', 'Riser margin KMW 3-dec expected 0.239');
+assert.strictEqual(rmKmw.riserMarginPpg.toFixed(2), '0.24', 'Riser margin KMW 2-dec expected 0.24');
+
+// 15.2 Second case: WD 500, AG 25, TVD 5000, OMW 9.2, SW 8.55
+const rm500 = WellControlEngine.computeSubseaRiserMargin({
+  mwPpg: 9.2, seawaterDensityPpg: 8.55, waterDepthM: 500, airGapM: 25, holeTvdM: 5000
+});
+assert.strictEqual(rm500.lossPsi.toFixed(1), '94.7', 'WD 500 loss psi expected 94.7');
+assert.strictEqual(rm500.riserMarginPpg.toFixed(2), '0.12', 'WD 500 riser margin expected 0.12');
+
+// 15.3 Clamp when lossPsi <= 0
+const rmClamp = WellControlEngine.computeSubseaRiserMargin({
+  mwPpg: 8.0, seawaterDensityPpg: 8.55, waterDepthM: 1000, airGapM: 0, holeTvdM: 5000
+});
+assert.strictEqual(rmClamp.lossPsi, 0);
+assert.strictEqual(rmClamp.riserMarginPpg, 0);
+
+// 15.4 Full Kill Sheet 12.25" With-Riser (+20% reserve checked vs unchecked, canonical _bbl + addReserve property names)
+const ks1225Checked = WellControlEngine.calculateKillSheet({
+  rigType: 'SUBSEA_FLOATER', flowType: 'subsea',
+  holeTVD: 6000, shoeTVD: 4599, omw: 9.2, lotEmw: 14.5, krp: 23, clf: 140, sidp: 250, sicp: 222,
+  waterDepth: 1000, airGap: 25, riserLength: 1025, seawaterDensity: 8.55,
+  surfaceToBitStrokes: 2271,
+  totalSystemVolume_bbl: 3567.73,
+  addReserve: true
+}, { roundingMode: '0.1' });
+
+assert.strictEqual(ks1225Checked.kmwUsed.toFixed(2), '9.50');
+assert.strictEqual(ks1225Checked.subseaMargins.riserMarginPpg.toFixed(2), '0.18');
+assert.strictEqual(ks1225Checked.subseaMargins.riserMarginWithKmwPpg.toFixed(2), '0.24');
+assert.strictEqual(Math.round(ks1225Checked.subseaMargins.bhpReductionPsi), 150);
+assert.strictEqual(ks1225Checked.volToMix_bbl.toFixed(1), '4281.3');
+assert.strictEqual(ks1225Checked.bariteSacksPer100Bbl.toFixed(2), '16.77');
+assert.strictEqual(ks1225Checked.bariteSacksPer100BblDisplay.toFixed(2), '16.77');
+assert.strictEqual(ks1225Checked.totalBariteSacks, 718);
+assert.strictEqual(ks1225Checked.totalBariteTonnes.toFixed(1), '32.6');
+
+const ks1225Unchecked = WellControlEngine.calculateKillSheet({
+  rigType: 'SUBSEA_FLOATER', flowType: 'subsea',
+  holeTVD: 6000, shoeTVD: 4599, omw: 9.2, lotEmw: 14.5, krp: 23, clf: 140, sidp: 250, sicp: 222,
+  waterDepth: 1000, airGap: 25, riserLength: 1025, seawaterDensity: 8.55,
+  surfaceToBitStrokes: 2271,
+  totalSystemVolume_bbl: 3567.73,
+  addReserve: false
+}, { roundingMode: '0.1' });
+assert.strictEqual(ks1225Unchecked.volToMix_bbl.toFixed(1), '3567.7');
+assert.strictEqual(ks1225Unchecked.totalBariteSacks, 599);
+
+// 15.5 Full Kill Sheet 17.5" With-Riser (5532.88 bbl + 20% = 6639.5 bbl -> 1114 sk, 50.5 t)
+const ks175 = WellControlEngine.calculateKillSheet({
+  rigType: 'SUBSEA_FLOATER', flowType: 'subsea',
+  holeTVD: 6000, shoeTVD: 4599, omw: 9.2, lotEmw: 14.5, krp: 23, clf: 140, sidp: 250, sicp: 222,
+  waterDepth: 1000, airGap: 25, riserLength: 1025, seawaterDensity: 8.55,
+  surfaceToBitStrokes: 2271,
+  totalSystemVolume_bbl: 5532.88,
+  addSurfaceReserve: true
+}, { roundingMode: '0.1' });
+assert.strictEqual(ks175.volToMix_bbl.toFixed(1), '6639.5');
+assert.strictEqual(ks175.totalBariteSacks, 1114);
+assert.strictEqual(ks175.totalBariteTonnes.toFixed(1), '50.5');
+
+console.log('PASSED: Riser Margin (OMW & KMW) and Barite Mixing formulas verified!\n');
 
 console.log('====================================================');
 console.log('   ALL WELL CONTROL REGRESSION TESTS PASSED!        ');
