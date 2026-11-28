@@ -5718,20 +5718,51 @@ function renderCalculations() {
       </div>
     `;
   }
-  dpInputsHtml += `
-    <div class="form-group-row" style="display:flex; flex-direction:column; margin-bottom:12px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:15px;">
-        <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.dpSize}" DP 1 Length (${dUnit})</label>
-        <div style="position:relative; width:140px; display:inline-block;">
-          <input type="text" readonly disabled tabindex="-1" aria-readonly="true" class="form-input wc-dp-readonly" id="dp-len-calc" value="${initDpComputed.display}">
+  const buildCompactParamRowHtml = ({
+    id,
+    labelText,
+    value,
+    chipText = 'auto',
+    chipId = '',
+    chipIsManual = false,
+    tooltipText = '',
+    readOnlyAuto = true,
+    toggleBtnId = '',
+    toggleIconHtml = '',
+    toggleTitle = '',
+    toggleIsReset = false,
+    hintHtml = ''
+  }) => `
+    <div class="form-group-row wc-compact-row">
+      <div class="wc-compact-row-main">
+        <div class="wc-compact-label-wrap">
+          <label for="${id}">${labelText}</label>
+          ${chipText ? `<span${chipId ? ` id="${chipId}"` : ''} class="wc-tiny-chip${chipIsManual ? ' is-manual' : ''}">${chipText}</span>` : ''}
+          ${tooltipText ? `
+          <span class="wc-info-tip-anchor">
+            <button type="button" class="wc-info-tip-btn" title="${tooltipText}" aria-label="${tooltipText}" aria-expanded="false">i</button>
+            <span class="wc-info-popover" role="tooltip">${tooltipText}</span>
+          </span>
+          ` : ''}
+        </div>
+        <div class="wc-compact-input-wrap${toggleBtnId ? ' has-box-icon' : ''}">
+          <input type="text" inputmode="decimal" autocomplete="off" class="form-input${readOnlyAuto ? ' wc-dp-readonly' : ''}" id="${id}" value="${value}" ${readOnlyAuto ? 'readonly disabled tabindex="-1" aria-readonly="true"' : 'aria-readonly="false"'}>
+          ${toggleBtnId ? `<button type="button" id="${toggleBtnId}" class="wc-input-action-icon${toggleIsReset ? ' is-reset' : ''}" aria-pressed="${toggleIsReset ? 'true' : 'false'}" title="${toggleTitle}" aria-label="${toggleTitle}">${toggleIconHtml}</button>` : ''}
         </div>
       </div>
-      <div style="display:flex; justify-content:flex-end; margin-top:3px;">
-        <span class="wc-dp-helper">${t('Auto-calculated: Hole MD - (DC + HWDP + other string lengths)', 'Auto-calculated: Hole MD - (DC + HWDP + other string lengths)')}</span>
-      </div>
-      <div id="dp-sum-error" class="wc-depth-hint is-error" style="display:${initDpComputed.exceedsHoleMD ? 'block' : 'none'}; text-align:right;">${initDpComputed.exceedsHoleMD ? t(initDpComputed.message, initDpComputed.message) : ''}</div>
+      ${hintHtml}
     </div>
   `;
+
+  dpInputsHtml += buildCompactParamRowHtml({
+    id: 'dp-len-calc',
+    labelText: `${state.drillstring.dpSize}" DP 1 Length (${dUnit})`,
+    value: initDpComputed.display,
+    chipText: t('auto', 'auto'),
+    tooltipText: t('Auto-calculated: Hole MD - (DC + HWDP + other string lengths)', 'Auto-calculated: Hole MD - (DC + HWDP + other string lengths)'),
+    readOnlyAuto: true,
+    hintHtml: `<div id="dp-sum-error" class="wc-depth-hint wc-comp-hint is-error" style="display:${initDpComputed.exceedsHoleMD ? 'block' : 'none'};">${initDpComputed.exceedsHoleMD ? t(initDpComputed.message, initDpComputed.message) : ''}</div>`
+  });
 
   // ==========================================
   // SUBSEA: Marine Elevations Card (Riserless Mode Only - above Wellbore and String Parameters)
@@ -5747,6 +5778,8 @@ function renderCalculations() {
       isSubseaWithRiser: true
     });
   }
+  const riserPencilSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>`;
+  const riserResetSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg>`;
   const initWdVal = (state.calcInputs.waterDepth !== undefined && state.calcInputs.waterDepth !== null) ? String(state.calcInputs.waterDepth) : '';
   const initAgVal = (state.calcInputs.airGap !== undefined && state.calcInputs.airGap !== null) ? String(state.calcInputs.airGap) : '';
   const isManualRiserInit = !!state.calcInputs.riserLengthManual;
@@ -5765,6 +5798,21 @@ function renderCalculations() {
       state.calcInputs.chokeLength = initRiserDerived.effectiveDisplay;
     }
   }
+  const riserRowHtml = isWithRiserSubsea ? buildCompactParamRowHtml({
+    id: 'riserlength-calc',
+    labelText: `${t('Riser Length', 'Riser Length')} (${dUnit})`,
+    value: initRiserDerived.effectiveDisplay,
+    chipText: isManualRiserInit ? t('manual', 'manual') : t('auto', 'auto'),
+    chipId: 'riser-mode-badge',
+    chipIsManual: isManualRiserInit,
+    tooltipText: t('BOP depth from RKB (Water Depth + Air Gap)', 'BOP depth from RKB (Water Depth + Air Gap)'),
+    readOnlyAuto: !isManualRiserInit,
+    toggleBtnId: 'riser-manual-toggle',
+    toggleIconHtml: isManualRiserInit ? riserResetSvg : riserPencilSvg,
+    toggleTitle: isManualRiserInit ? t('Reset to auto (Water Depth + Air Gap)', 'Reset to auto (Water Depth + Air Gap)') : t('Edit riser length manually', 'Edit riser length manually'),
+    toggleIsReset: isManualRiserInit,
+    hintHtml: `<div id="riser-length-hint" class="wc-depth-hint wc-comp-hint"></div><div id="riser-diff-warning" class="wc-depth-hint wc-comp-hint is-warning" style="display:${initRiserDerived.differsFromAuto ? 'block' : 'none'};">${initRiserDerived.differsFromAuto ? t(initRiserDerived.warningMessage, initRiserDerived.warningMessage) : ''}</div>`
+  }) : '';
   let marineCard = null;
   if (isRiserlessSubsea) {
     const allElevUndefined = (state.calcInputs.marineAirGap === undefined &&
@@ -5986,29 +6034,7 @@ function renderCalculations() {
     </div>
     ` : ''}
 
-    ${isWithRiserSubsea ? `
-    <div class="form-group-row" style="display:flex; flex-direction:column; margin-bottom:12px;">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
-        <div style="flex:1; min-width:0;">
-          <div class="wc-riser-label-bar">
-            <label for="riserlength-calc" style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary);">${t('Riser Length', 'Riser Length')} (${dUnit})</label>
-            <span id="riser-mode-badge" class="wc-marine-auto-badge ${isManualRiserInit ? 'is-manual' : ''}">${isManualRiserInit ? t('manual', 'manual') : t('auto', 'auto')}</span>
-            <button type="button" id="riser-manual-toggle" class="wc-riser-edit-btn ${isManualRiserInit ? 'is-active' : ''}" aria-pressed="${isManualRiserInit ? 'true' : 'false'}">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
-              <span>${t('Edit', 'Edit')}</span>
-            </button>
-          </div>
-          <div class="wc-riser-subhint">${t('BOP depth from RKB (Water Depth + Air Gap)', 'BOP depth from RKB (Water Depth + Air Gap)')}</div>
-        </div>
-        <div style="position:relative; width:140px; display:inline-block; flex-shrink:0;">
-          <input type="text" inputmode="decimal" autocomplete="off" class="form-input ${isManualRiserInit ? '' : 'wc-dp-readonly'}" id="riserlength-calc" value="${initRiserDerived.effectiveDisplay}" ${isManualRiserInit ? 'style="width:100%; margin-bottom:0; padding-right:25px;"' : 'readonly disabled tabindex="-1" aria-readonly="true"'}>
-          <span id="riser-edit-icon" style="display:${isManualRiserInit ? 'inline' : 'none'};">${editIcon}</span>
-        </div>
-      </div>
-      <div id="riser-length-hint" class="wc-depth-hint" style="text-align:right; min-height:0;"></div>
-      <div id="riser-diff-warning" class="wc-depth-hint is-warning" style="display:${initRiserDerived.differsFromAuto ? 'block' : 'none'}; text-align:right;">${initRiserDerived.differsFromAuto ? t(initRiserDerived.warningMessage, initRiserDerived.warningMessage) : ''}</div>
-    </div>
-    ` : ''}
+    ${riserRowHtml}
 
     ${(state.flowType === 'subsea' && !isRiserlessSubsea && state.calcInputs.bopStatus === 'closed') ? `
     <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:15px;">
@@ -6029,6 +6055,36 @@ function renderCalculations() {
     </div>
   `;
   container.appendChild(formCard);
+
+  const closeAllWcInfoTips = () => {
+    document.querySelectorAll('.wc-info-popover.is-open').forEach((openPop) => {
+      openPop.classList.remove('is-open');
+      const ownerBtn = openPop.closest('.wc-info-tip-anchor')?.querySelector('.wc-info-tip-btn');
+      if (ownerBtn) ownerBtn.setAttribute('aria-expanded', 'false');
+    });
+  };
+  formCard.querySelectorAll('.wc-info-tip-btn').forEach((tipBtn) => {
+    tipBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const anchor = tipBtn.closest('.wc-info-tip-anchor');
+      const pop = anchor ? anchor.querySelector('.wc-info-popover') : null;
+      if (!pop) return;
+      const willOpen = !pop.classList.contains('is-open');
+      closeAllWcInfoTips();
+      if (willOpen) {
+        pop.classList.add('is-open');
+        tipBtn.setAttribute('aria-expanded', 'true');
+      }
+    });
+  });
+  if (!document._wcTipCloseBound) {
+    document._wcTipCloseBound = true;
+    document.addEventListener('click', (ev) => {
+      if (ev.target && ev.target.closest && ev.target.closest('.wc-info-tip-anchor')) return;
+      closeAllWcInfoTips();
+    });
+  }
 
   // BOP Toggle for subsea stack (positioned next to GO)
   let bopToggleMarkup = '';
@@ -6330,7 +6386,6 @@ function renderCalculations() {
   const riserLengthInputEl = container.querySelector('#riserlength-calc');
   const riserManualToggleBtn = container.querySelector('#riser-manual-toggle');
   const riserModeBadgeEl = container.querySelector('#riser-mode-badge');
-  const riserEditIconEl = container.querySelector('#riser-edit-icon');
   const riserDiffWarningEl = container.querySelector('#riser-diff-warning');
   const riserElevationEls = {
     waterDepth: riserWdIn,
@@ -6416,11 +6471,14 @@ function renderCalculations() {
       riserModeBadgeEl.classList.toggle('is-manual', isManual);
     }
     if (riserManualToggleBtn) {
-      riserManualToggleBtn.classList.toggle('is-active', isManual);
+      const btnTitle = isManual
+        ? t('Reset to auto (Water Depth + Air Gap)', 'Reset to auto (Water Depth + Air Gap)')
+        : t('Edit riser length manually', 'Edit riser length manually');
+      riserManualToggleBtn.classList.toggle('is-reset', isManual);
       riserManualToggleBtn.setAttribute('aria-pressed', isManual ? 'true' : 'false');
-    }
-    if (riserEditIconEl) {
-      riserEditIconEl.style.display = isManual ? 'inline' : 'none';
+      riserManualToggleBtn.setAttribute('title', btnTitle);
+      riserManualToggleBtn.setAttribute('aria-label', btnTitle);
+      riserManualToggleBtn.innerHTML = isManual ? riserResetSvg : riserPencilSvg;
     }
     if (isManual) {
       riserLengthInputEl.readOnly = false;
@@ -6428,16 +6486,12 @@ function renderCalculations() {
       riserLengthInputEl.tabIndex = 0;
       riserLengthInputEl.setAttribute('aria-readonly', 'false');
       riserLengthInputEl.classList.remove('wc-dp-readonly');
-      riserLengthInputEl.style.width = '100%';
-      riserLengthInputEl.style.marginBottom = '0';
-      riserLengthInputEl.style.paddingRight = '25px';
     } else {
       riserLengthInputEl.readOnly = true;
       riserLengthInputEl.disabled = true;
       riserLengthInputEl.tabIndex = -1;
       riserLengthInputEl.setAttribute('aria-readonly', 'true');
       riserLengthInputEl.classList.add('wc-dp-readonly');
-      riserLengthInputEl.style.paddingRight = '';
     }
     if (riserDiffWarningEl) {
       if (derived.differsFromAuto) {
