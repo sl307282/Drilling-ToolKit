@@ -278,12 +278,6 @@
       margins: 1
     },
 
-    ROUNDING_MODES: {
-      UP_0_1: '0.1',
-      UP_0_05: '0.05',
-      EXACT: 'exact'
-    },
-
     SAFETY_FACTORS: [
       { label: '100% (Standard)', value: 1.0 },
       { label: '95%', value: 0.95 },

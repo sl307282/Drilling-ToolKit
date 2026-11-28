@@ -1898,23 +1898,7 @@ const initSettingsPage = (closeDrawer) => {
     });
   });
 
-  // Well Control KMW Rounding Control
-  const kmwRoundingControl = document.getElementById('settings-kmw-rounding-control');
-  if (kmwRoundingControl) {
-    kmwRoundingControl.addEventListener('click', (e) => {
-      const btn = e.target.closest('button[data-rounding]');
-      if (!btn) return;
-      const rounding = btn.getAttribute('data-rounding') || '0.1';
-      localStorage.setItem('kmwRoundingMode', rounding);
-      renderSettingsScreen();
-      const labels = {
-        '0.1': '+0.1 ppg (Default)',
-        '0.05': '+0.05 ppg',
-        'exact': 'Exact Calculated'
-      };
-      showToast(`Kill Mud Weight Rounding: ${labels[rounding] || rounding}`);
-    });
-  }
+  try { localStorage.removeItem('kmwRoundingMode'); } catch (_) {}
 };
 
 const renderSettingsScreen = () => {
@@ -2029,28 +2013,6 @@ const renderSettingsScreen = () => {
   if (bgNameEl) {
     const rawBg = bgNames[currentBg] || currentBg;
     bgNameEl.innerText = (window.t ? window.t(rawBg, rawBg) : rawBg);
-  }
-
-  // Update KMW Rounding control
-  const kmwRoundingControl = document.getElementById('settings-kmw-rounding-control');
-  const activeKmwEl = document.getElementById('active-kmw-rounding');
-  const currentRounding = localStorage.getItem('kmwRoundingMode') || '0.1';
-  if (kmwRoundingControl) {
-    kmwRoundingControl.querySelectorAll('button[data-rounding]').forEach(btn => {
-      if (btn.getAttribute('data-rounding') === currentRounding) {
-        btn.classList.add('active');
-      } else {
-        btn.classList.remove('active');
-      }
-    });
-  }
-  if (activeKmwEl) {
-    const labels = {
-      '0.1': '+0.1 ppg (Default)',
-      '0.05': '+0.05 ppg',
-      'exact': 'Exact Calculated'
-    };
-    activeKmwEl.innerText = labels[currentRounding] || currentRounding;
   }
 };
 
@@ -9003,7 +8965,8 @@ function renderKillDataSheet() {
       killSystemVolume_bbl: totalSystemVolBbl,
       addSurfaceReserve: document.getElementById('kd-reserve-checkbox')?.checked ?? initialSurfaceReserve,
       addReserve: document.getElementById('kd-reserve-checkbox')?.checked ?? initialSurfaceReserve,
-      roundingMode: state.kmwRoundingMode || '0.1',
+      unitSystem: unit,
+      densityUnit: mwUnit,
       tripMargin: fromDisplayMw(tripMarginDisplay),
       hasSurfaceManifoldFriction: hasSurfaceFrictionChecked,
       surfaceManifoldFriction: fromDisplayPress(surfaceFrictionDisplay)
@@ -9144,7 +9107,8 @@ function renderKillDataSheet() {
         } else {
           const liveInputs = readCanonicalInputs();
           const liveRes = WellControlEngine.calculateKillSheet(liveInputs, {
-            roundingMode: liveInputs.roundingMode,
+            unitSystem: liveInputs.unitSystem,
+            densityUnit: liveInputs.densityUnit,
             lotSafetyFactor: liveInputs.lotSafetyFactor
           });
           lastCalcResults = liveRes;
@@ -9334,6 +9298,12 @@ function renderKillDataSheet() {
     }
   };
 
+  const updateKmwOutputs = (results) => {
+    if (!results) return;
+    document.getElementById('kd-out-kmw').innerHTML = `${fmtDisplay(toDisplayMw(results.kmwUsed), 2)} <span class="unit-lbl">${mwUnit}</span>`;
+    document.getElementById('kd-out-kmw-exact').textContent = `${t('Exact:', 'Exact:')} ${fmtDisplay(toDisplayMw(results.rawKmw), 3)} (+${results.extraOverbalancePsi.toFixed(0)} psi OB)`;
+  };
+
   const updateSubseaRiserMarginOutputs = (results) => {
     if (!isSubsea || !results || !results.subseaMargins) return;
     const riserMarginEl = document.getElementById('kd-out-riser-margin');
@@ -9499,7 +9469,8 @@ function renderKillDataSheet() {
 
     // 2. Perform Complete Calculation
     const results = WellControlEngine.calculateKillSheet(inputs, {
-      roundingMode: inputs.roundingMode,
+      unitSystem: inputs.unitSystem,
+      densityUnit: inputs.densityUnit,
       lotSafetyFactor: inputs.lotSafetyFactor
     });
     lastCalcResults = results;
@@ -9519,8 +9490,7 @@ function renderKillDataSheet() {
     }
 
     // Kill Mud Weight
-    document.getElementById('kd-out-kmw').innerHTML = `${fmtDisplay(toDisplayMw(results.kmwUsed), 2)} <span class="unit-lbl">${mwUnit}</span>`;
-    document.getElementById('kd-out-kmw-exact').textContent = `${t('Exact:', 'Exact:')} ${fmtDisplay(toDisplayMw(results.rawKmw), 3)} (+${results.extraOverbalancePsi.toFixed(0)} psi OB)`;
+    updateKmwOutputs(results);
     const kmwBadge = document.getElementById('kd-kmw-status');
     if (kmwBadge) {
       kmwBadge.className = `wc-status-badge ${results.statuses.kmwVsLotStatus.status.toLowerCase()}`;
@@ -9918,10 +9888,12 @@ function renderKillDataSheet() {
           executeCalculationFlow({ skipScroll: true });
         } else {
           const liveResults = WellControlEngine.calculateKillSheet(liveInputs, {
-            roundingMode: liveInputs.roundingMode,
+            unitSystem: liveInputs.unitSystem,
+            densityUnit: liveInputs.densityUnit,
             lotSafetyFactor: liveInputs.lotSafetyFactor
           });
           lastCalcResults = liveResults;
+          updateKmwOutputs(liveResults);
           updateSubseaRiserMarginOutputs(liveResults);
           updateBariteOutputs(liveResults);
         }

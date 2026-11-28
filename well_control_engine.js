@@ -46,11 +46,6 @@
       OIL_MAX_GRADIENT_PSI_FT: 0.40,
       ASSUMED_GAS_GRADIENT_PSI_FT: 0.10
     },
-    ROUNDING_MODES: {
-      UP_0_1: '0.1',
-      UP_0_05: '0.05',
-      EXACT: 'exact'
-    },
     PRESSURE_FACTOR_US: 0.052,
     BBL_TO_LITERS: 158.987294928,
     METERS_TO_FEET: 3.28084
@@ -69,18 +64,32 @@
     return Math.max(0, Math.min(pEnd, sEnd) - Math.max(pStart, sStart));
   }
 
+  const SG_TO_PPG_EXACT = 8.3454;
+
+  function isMetricMudUnit(unitOrOpts) {
+    if (!unitOrOpts) return false;
+    if (typeof unitOrOpts === 'object') {
+      if (unitOrOpts.isMetric || unitOrOpts.isSI || unitOrOpts.si) return true;
+      const u = String(unitOrOpts.densityUnit || unitOrOpts.mwUnit || unitOrOpts.unit || unitOrOpts.unitSystem || '').toLowerCase();
+      return u === 'sg' || u === 'kg/l' || u === 'kgl' || u === 'm3/m' || u === 'si' || u === 'metric';
+    }
+    const s = String(unitOrOpts).toLowerCase();
+    return s === 'sg' || s === 'kg/l' || s === 'kgl' || s === 'm3/m' || s === 'si' || s === 'metric';
+  }
+
   /**
-   * Round value according to KMW rounding mode
+   * Always round Kill Mud Weight UP using IWCF rules:
+   * - ppg (default): ceil(round(x, 6) * 10) / 10 (1 decimal place)
+   * - SI/metric (kg/l or SG): ceil(round(x, 6) * 100) / 100 (2 decimal places)
    */
-  function roundKmw(rawKmw, mode) {
-    if (mode === 'exact') {
-      return rawKmw;
+  function roundKmw(x, unitOrOpts) {
+    const n = parseFloat(x);
+    if (!Number.isFinite(n)) return 0;
+    const micro = Math.round(n * 1e6);
+    if (isMetricMudUnit(unitOrOpts)) {
+      return Math.ceil(micro / 1e4) / 100;
     }
-    if (mode === '0.05') {
-      return Math.ceil(rawKmw * 20) / 20;
-    }
-    // Default: '0.1'
-    return Math.ceil(rawKmw * 10) / 10;
+    return Math.ceil(micro / 1e5) / 10;
   }
 
   /**
@@ -651,7 +660,7 @@
    */
   function calculateKillSheet(inputs, options) {
     const opts = options || {};
-    const roundingMode = opts.roundingMode || CFG.ROUNDING_MODES.UP_0_1;
+    const metricMud = isMetricMudUnit(inputs) || isMetricMudUnit(opts);
     const lotSafetyFactor = parseFloat(inputs.lotSafetyFactor) || 1.0;
 
     const holeTVD = parseFloat(inputs.holeTVD !== undefined ? inputs.holeTVD : inputs.holeTVD_m) || 0;
@@ -692,7 +701,9 @@
     // 2. Kill Mud Weight
     // KMW calculated (exact) = OMW + SIDP / (0.052 * TVD_ft)
     const rawKmw = holeTVD_ft > 0 ? (omw + (sidp / (FACTOR_US * holeTVD_ft))) : omw;
-    const kmwUsed = roundKmw(rawKmw, roundingMode);
+    const kmwUsed = metricMud
+      ? (roundKmw(rawKmw / SG_TO_PPG_EXACT, 'SG') * SG_TO_PPG_EXACT)
+      : roundKmw(rawKmw);
 
     // Extra overbalance from rounding (psi) = (KMW_used - KMW_exact) * 0.052 * TVD_ft
     const extraOverbalancePsi = (kmwUsed - rawKmw) * FACTOR_US * holeTVD_ft;
@@ -867,7 +878,6 @@
       rawKmw,
       kmwExact: rawKmw,
       kmwUsed,
-      roundingMode,
       extraOverbalancePsi,
       icp,
       fcp,

@@ -92,7 +92,6 @@ async function runVerification() {
     // Set baseline state
     state.flowType = 'subsea';
     state.globalUnit = 'bbl/m';
-    state.kmwRoundingMode = '0.1';
     state.calcInputs.holeTVD = 10000;
     state.calcInputs.shoeTVD = 2144; state.calcInputs.shoeMD = 2144;
     state.calcInputs.holeMD = 10000;

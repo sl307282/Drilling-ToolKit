@@ -102,7 +102,7 @@ const killInputs = {
   annularVolume: volResults.annularVolume
 };
 
-const killResults = WellControlEngine.calculateKillSheet(killInputs, { roundingMode: '0.1' });
+const killResults = WellControlEngine.calculateKillSheet(killInputs);
 
 console.log(`KMW Exact: ${killResults.kmwExact.toFixed(3)} ppg (Expected: 9.522 ppg)`);
 assert.strictEqual(killResults.kmwExact.toFixed(3), '9.522', `KMW exact mismatch: ${killResults.kmwExact}`);
@@ -383,7 +383,7 @@ const surfaceKillInputs = {
   pumpOutput: 0.11756
 };
 
-const surfaceKillResults = WellControlEngine.calculateKillSheet(surfaceKillInputs, { roundingMode: '0.1' });
+const surfaceKillResults = WellControlEngine.calculateKillSheet(surfaceKillInputs);
 
 console.log(`Surface KMW Exact: ${surfaceKillResults.kmwExact.toFixed(3)} ppg (Expected: 9.522 ppg)`);
 assert.strictEqual(surfaceKillResults.kmwExact.toFixed(3), '9.522');
@@ -1369,7 +1369,7 @@ const ks1225Checked = WellControlEngine.calculateKillSheet({
   surfaceToBitStrokes: 2271,
   totalSystemVolume_bbl: 3567.73,
   addReserve: true
-}, { roundingMode: '0.1' });
+});
 
 assert.strictEqual(ks1225Checked.kmwUsed.toFixed(2), '9.50');
 assert.strictEqual(ks1225Checked.subseaMargins.riserMarginPpg.toFixed(2), '0.18');
@@ -1388,7 +1388,7 @@ const ks1225Unchecked = WellControlEngine.calculateKillSheet({
   surfaceToBitStrokes: 2271,
   totalSystemVolume_bbl: 3567.73,
   addReserve: false
-}, { roundingMode: '0.1' });
+});
 assert.strictEqual(ks1225Unchecked.volToMix_bbl.toFixed(1), '3567.7');
 assert.strictEqual(ks1225Unchecked.totalBariteSacks, 599);
 
@@ -1400,12 +1400,48 @@ const ks175 = WellControlEngine.calculateKillSheet({
   surfaceToBitStrokes: 2271,
   totalSystemVolume_bbl: 5532.88,
   addSurfaceReserve: true
-}, { roundingMode: '0.1' });
+});
 assert.strictEqual(ks175.volToMix_bbl.toFixed(1), '6639.5');
 assert.strictEqual(ks175.totalBariteSacks, 1114);
 assert.strictEqual(ks175.totalBariteTonnes.toFixed(1), '50.5');
 
 console.log('PASSED: Riser Margin (OMW & KMW) and Barite Mixing formulas verified!\n');
+
+// -----------------------------------------------------------------
+// TEST 16: SHARED IWCF KMW CEILING HELPER (PPG & SI/SG/KG_L)
+// -----------------------------------------------------------------
+console.log('--- TEST 16: IWCF KMW Ceiling Helper & SI/Metric Support ---');
+assert.strictEqual(WellControlEngine.roundKmw(10.79), 10.8);
+assert.strictEqual(WellControlEngine.roundKmw(11.23), 11.3);
+assert.strictEqual(WellControlEngine.roundKmw(10.73), 10.8);
+assert.strictEqual(WellControlEngine.roundKmw(11.03), 11.1);
+assert.strictEqual(WellControlEngine.roundKmw(9.444), 9.5);
+assert.strictEqual(WellControlEngine.roundKmw(9.50), 9.5);
+assert.strictEqual(WellControlEngine.roundKmw(9.4 + 0.1), 9.5, 'IEEE-754 9.4+0.1 should stay 9.5');
+
+// SI/metric (kg/l or SG): round up to 2 decimal places
+assert.strictEqual(WellControlEngine.roundKmw(1.131, 'SG'), 1.14);
+assert.strictEqual(WellControlEngine.roundKmw(1.11, 'kg/l'), 1.11);
+assert.strictEqual(WellControlEngine.roundKmw(1.110001, 'SG'), 1.12);
+assert.strictEqual(WellControlEngine.roundKmw(1.234, 'm3/m'), 1.24);
+
+// Downstream SI/metric calculateKillSheet propagation check
+const ksSi = WellControlEngine.calculateKillSheet({
+  rigType: 'SUBSEA_FLOATER', flowType: 'subsea',
+  holeTVD: 6000, shoeTVD: 4500, omw: 9.2, lotEmw: 12.0, krp: 23, clf: 140, sidp: 250, sicp: 222,
+  waterDepth: 1000, airGap: 25, riserLength: 1025, seawaterDensity: 8.55,
+  surfaceToBitStrokes: 2271,
+  totalSystemVolume_bbl: 3567.73,
+  addSurfaceReserve: true,
+  unitSystem: 'm3/m',
+  densityUnit: 'SG'
+});
+const ksSiSgUsed = ksSi.kmwUsed / 8.3454;
+assert.strictEqual(ksSiSgUsed.toFixed(2), '1.14', 'SI KMW must round up to 2 decimals in SG (1.1316 -> 1.14)');
+assert.ok(Math.abs(ksSi.fcp - (23 * ksSi.kmwUsed / 9.2)) < 1e-9, 'FCP must use SI rounded kmwUsed');
+assert.ok(ksSi.baritePer100Bbl > 0 && Math.abs(ksSi.baritePer100Bbl - (1470 * (ksSi.kmwUsed - 9.2) / (35.8 - ksSi.kmwUsed))) < 1e-9, 'Barite must use SI rounded kmwUsed');
+
+console.log('PASSED: IWCF roundKmw (1 dec ppg, 2 dec SG/kg/l) and downstream usage verified!\n');
 
 console.log('====================================================');
 console.log('   ALL WELL CONTROL REGRESSION TESTS PASSED!        ');

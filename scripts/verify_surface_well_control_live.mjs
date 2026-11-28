@@ -131,7 +131,6 @@ async function runVerification() {
     state.rigType = 'LAND';
     state.flowType = 'surface';
     state.globalUnit = 'bbl/m';
-    state.kmwRoundingMode = '0.1';
     state.selectedHoleSize = '17.5';
     state.calcInputs.holeTVD = 12000;
     state.calcInputs.shoeTVD = 10000;
