@@ -964,6 +964,145 @@ assert.strictEqual(calcCaseD.strokes.totalCycleStrokes, calcCaseA.strokes.totalC
 
 console.log('PASSED: 3-way Marine Elevations solver & Case D calculations verified!\n');
 
+// TEST 12: Shared Wellbore Depth Validation, Input Guard & Clamping
+console.log('--- TEST 12: Shared Wellbore Depth Validation, Input Guard & Clamping ---');
+assert.strictEqual(typeof WellControlEngine.guardDepthInputChange, 'function');
+assert.strictEqual(typeof WellControlEngine.reconcileDepthsOnHoleChange, 'function');
+assert.strictEqual(typeof WellControlEngine.validateWellboreDepths, 'function');
+
+// Digit-by-digit typing up to Hole TVD (6000) and equality allowed
+for (const seq of ['5', '55', '550', '5500', '6000']) {
+  const g = WellControlEngine.guardDepthInputChange({
+    field: 'shoeTVD',
+    candidateRaw: seq,
+    prevValidRaw: seq.slice(0, -1),
+    wellType: 'vertical',
+    holeTVD: '6000',
+    holeMD: '6000',
+    unitLabel: 'm'
+  });
+  assert.strictEqual(g.accepted, true, `Should accept Shoe TVD "${seq}" <= 6000`);
+}
+
+// Reject > Hole TVD (6001, 650000 paste)
+const rej6001 = WellControlEngine.guardDepthInputChange({
+  field: 'shoeTVD',
+  candidateRaw: '6001',
+  prevValidRaw: '600',
+  wellType: 'vertical',
+  holeTVD: '6000',
+  holeMD: '6000',
+  unitLabel: 'm'
+});
+assert.strictEqual(rej6001.accepted, false);
+assert.strictEqual(rej6001.value, '600', 'Reverts to last valid value on keystroke rejection');
+assert.ok(rej6001.message.includes('6000'), 'Includes max limit in message');
+
+const rejPaste = WellControlEngine.guardDepthInputChange({
+  field: 'shoeTVD',
+  candidateRaw: '650000',
+  prevValidRaw: '',
+  wellType: 'vertical',
+  holeTVD: '6000',
+  holeMD: '6000',
+  unitLabel: 'm'
+});
+assert.strictEqual(rejPaste.accepted, false);
+assert.strictEqual(rejPaste.value, '');
+
+// Reject when Hole TVD / Hole MD is empty or 0
+const rejNoHole = WellControlEngine.guardDepthInputChange({
+  field: 'shoeTVD',
+  candidateRaw: '5',
+  prevValidRaw: '',
+  wellType: 'vertical',
+  holeTVD: '',
+  holeMD: '',
+  unitLabel: 'm'
+});
+assert.strictEqual(rejNoHole.accepted, false);
+assert.strictEqual(rejNoHole.message, 'Enter Hole TVD first');
+
+const rejNoHoleMd = WellControlEngine.guardDepthInputChange({
+  field: 'shoeMD',
+  candidateRaw: '5',
+  prevValidRaw: '',
+  wellType: 'horizontal',
+  holeTVD: '6000',
+  holeMD: '0',
+  unitLabel: 'm'
+});
+assert.strictEqual(rejNoHoleMd.accepted, false);
+assert.strictEqual(rejNoHoleMd.message, 'Enter Hole MD first');
+
+// Reject non-numeric, negatives, multiple decimals
+for (const bad of ['-500', '55a', '55.5.5', '12..3', '1e4']) {
+  const rBad = WellControlEngine.guardDepthInputChange({
+    field: 'shoeTVD',
+    candidateRaw: bad,
+    prevValidRaw: '550',
+    wellType: 'vertical',
+    holeTVD: '6000',
+    holeMD: '6000',
+    unitLabel: 'm'
+  });
+  assert.strictEqual(rBad.accepted, false, `Should reject invalid token "${bad}"`);
+  assert.strictEqual(rBad.value, '550');
+}
+
+// Clamping when Hole TVD lowered below Shoe TVD
+const clampedVert = WellControlEngine.reconcileDepthsOnHoleChange({
+  changedField: 'holeTVD',
+  wellType: 'vertical',
+  holeTVD: '5000',
+  holeMD: '6000',
+  shoeTVD: '5500',
+  shoeMD: '5500'
+});
+assert.strictEqual(clampedVert.shoeTVD, '5000');
+assert.strictEqual(clampedVert.shoeMD, '5000');
+assert.strictEqual(clampedVert.notices.shoeTVD, 'Shoe TVD adjusted to match Hole TVD');
+
+const clampedHorizMd = WellControlEngine.reconcileDepthsOnHoleChange({
+  changedField: 'holeMD',
+  wellType: 'horizontal',
+  holeTVD: '5000',
+  holeMD: '6000',
+  shoeTVD: '4500',
+  shoeMD: '6500'
+});
+assert.strictEqual(clampedHorizMd.shoeMD, '6000');
+assert.strictEqual(clampedHorizMd.notices.shoeMD, 'Shoe MD adjusted to match Hole MD');
+
+// Shared validateWellboreDepths Rules 1-5
+assert.strictEqual(WellControlEngine.validateWellboreDepths({
+  holeTVD: 6000, holeMD: 7500, shoeTVD: 5000, shoeMD: 6200,
+  wellType: 'horizontal', requirePositive: true
+}).valid, true, 'Valid horizontal depths pass');
+
+const vRule1 = WellControlEngine.validateWellboreDepths({
+  holeTVD: 6000, holeMD: 6000, shoeTVD: 650000, shoeMD: 650000,
+  wellType: 'vertical', requirePositive: true
+});
+assert.strictEqual(vRule1.valid, false);
+assert.ok(vRule1.byField.shoeTVD && vRule1.byField.shoeMD, 'Flags invalid restored depths');
+
+const vRule3 = WellControlEngine.validateWellboreDepths({
+  holeTVD: 6000, holeMD: 5500, shoeTVD: 5000, shoeMD: 4800,
+  wellType: 'horizontal', requirePositive: true
+});
+assert.strictEqual(vRule3.valid, false);
+assert.ok(vRule3.byField.holeMD && vRule3.byField.shoeMD, 'Flags MD < TVD in Horizontal Well');
+
+const vRule5 = WellControlEngine.validateWellboreDepths({
+  holeTVD: 6000, holeMD: 6000, shoeTVD: 300, shoeMD: 300,
+  wellType: 'vertical', isRiserless: true, seabedDepth: 325, requirePositive: true
+});
+assert.strictEqual(vRule5.valid, false);
+assert.ok(vRule5.byField.shoeMD.includes('seabed'), 'Enforces Riserless Seabed < Shoe MD');
+
+console.log('PASSED: Shared wellbore depth validation, input guard, and clamping verified!\n');
+
 console.log('====================================================');
 console.log('   ALL WELL CONTROL REGRESSION TESTS PASSED!        ');
 console.log('====================================================');

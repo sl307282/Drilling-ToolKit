@@ -7496,6 +7496,47 @@ body.dark .report-btn-done {
   margin-bottom: 24px;
 }
 
+/* Shared Wellbore Depth Validation Hints & Input Guard Flash */
+.wc-depth-hint {
+  font-size: 0.72rem;
+  line-height: 1.3;
+  margin-top: 4px;
+  min-height: 15px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  transition: color 0.15s ease;
+}
+
+.wc-depth-hint.is-error {
+  color: var(--danger-color, #d32f2f);
+  font-weight: 600;
+}
+
+.wc-depth-hint.is-notice {
+  color: var(--accent-color, #8D7765);
+  font-weight: 600;
+}
+
+.form-input.wc-input-invalid,
+.form-input.wc-input-error-flash {
+  border: 2px solid var(--danger-color, #d32f2f) !important;
+  box-shadow: 0 0 0 2px rgba(211, 47, 47, 0.16);
+}
+
+[data-theme="dark"] .wc-depth-hint.is-error {
+  color: #f87171;
+}
+
+[data-theme="dark"] .wc-depth-hint.is-notice {
+  color: #d6c3b3;
+}
+
+[data-theme="dark"] .form-input.wc-input-invalid,
+[data-theme="dark"] .form-input.wc-input-error-flash {
+  border-color: #f87171 !important;
+  box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.22);
+}
+
 
 
 

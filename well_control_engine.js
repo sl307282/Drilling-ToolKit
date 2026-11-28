@@ -1428,12 +1428,334 @@
     };
   }
 
+  // =========================================================================
+  // WELLBORE DEPTH VALIDATION & INPUT GUARD (Shared across Surface & Subsea)
+  // =========================================================================
+  function isValidNonNegDecimalString(raw) {
+    if (raw === undefined || raw === null) return false;
+    const s = String(raw).trim();
+    if (s === '') return true;
+    // Strict non-negative decimal characters only: digits + at most one '.' (no sign, exponent, letters)
+    return /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(s);
+  }
+
+  function parseCleanDepthNum(raw) {
+    if (raw === undefined || raw === null) return NaN;
+    const s = String(raw).trim();
+    if (s === '' || s === '.') return NaN;
+    if (!/^(?:\d+(?:\.\d*)?|\.\d+)$/.test(s)) return NaN;
+    const n = Number(s);
+    return Number.isFinite(n) ? n : NaN;
+  }
+
+  function fmtCleanDepthVal(num) {
+    if (num === undefined || num === null || !Number.isFinite(num)) return '';
+    return String(Math.round(num * 1000000) / 1000000);
+  }
+
+  /**
+   * Input-time keystroke/paste guard for Hole TVD, Hole MD, Shoe TVD, Shoe MD.
+   * Rejects non-numeric, negative, multi-decimal, or Shoe values exceeding Hole limits,
+   * and prevents Shoe entry while Hole TVD / Hole MD is empty or 0.
+   */
+  function guardDepthInputChange({
+    field,
+    candidateRaw,
+    prevValidRaw = '',
+    wellType = 'vertical',
+    holeTVD = '',
+    holeMD = '',
+    unitLabel = 'm'
+  }) {
+    const rawStr = candidateRaw === undefined || candidateRaw === null ? '' : String(candidateRaw);
+    const trimmed = rawStr.trim();
+    const u = unitLabel ? ` ${unitLabel}` : '';
+
+    if (trimmed !== rawStr && rawStr !== '') {
+      // Reject whitespace-padded junk unless trimming leaves clean empty
+      if (trimmed === '' || !isValidNonNegDecimalString(trimmed)) {
+        return {
+          accepted: false,
+          value: String(prevValidRaw ?? ''),
+          reasonCode: 'INVALID_FORMAT',
+          message: 'Enter numbers only (no negatives or letters)'
+        };
+      }
+    }
+
+    if (trimmed === '') {
+      return { accepted: true, value: '', num: NaN };
+    }
+
+    if (trimmed === '.') {
+      // Allow leading '.' only if dependency requirement for Shoe fields is already satisfied
+      if (field === 'shoeTVD') {
+        const hTvdNum = parseCleanDepthNum(holeTVD);
+        if (!Number.isFinite(hTvdNum) || hTvdNum <= 0) {
+          return {
+            accepted: false,
+            value: String(prevValidRaw ?? ''),
+            reasonCode: 'NEED_HOLE_TVD',
+            message: 'Enter Hole TVD first'
+          };
+        }
+      } else if (field === 'shoeMD') {
+        const hMdNum = parseCleanDepthNum(holeMD);
+        if (!Number.isFinite(hMdNum) || hMdNum <= 0) {
+          return {
+            accepted: false,
+            value: String(prevValidRaw ?? ''),
+            reasonCode: 'NEED_HOLE_MD',
+            message: wellType === 'vertical' ? 'Enter Hole TVD first' : 'Enter Hole MD first'
+          };
+        }
+      }
+      return { accepted: true, value: trimmed, num: NaN };
+    }
+
+    if (!isValidNonNegDecimalString(trimmed)) {
+      return {
+        accepted: false,
+        value: String(prevValidRaw ?? ''),
+        reasonCode: 'INVALID_FORMAT',
+        message: 'Enter a valid non-negative number'
+      };
+    }
+
+    const candNum = parseCleanDepthNum(trimmed);
+    const hTvdNum = parseCleanDepthNum(holeTVD);
+    const hMdNum = parseCleanDepthNum(holeMD);
+
+    if (field === 'shoeTVD') {
+      if (!Number.isFinite(hTvdNum) || hTvdNum <= 0) {
+        return {
+          accepted: false,
+          value: String(prevValidRaw ?? ''),
+          reasonCode: 'NEED_HOLE_TVD',
+          message: 'Enter Hole TVD first'
+        };
+      }
+      if (Number.isFinite(candNum) && candNum > hTvdNum) {
+        return {
+          accepted: false,
+          value: String(prevValidRaw ?? ''),
+          reasonCode: 'EXCEEDS_HOLE_TVD',
+          message: `Shoe TVD cannot be greater than Hole TVD (${fmtCleanDepthVal(hTvdNum)}${u})`
+        };
+      }
+    }
+
+    if (field === 'shoeMD') {
+      const effHoleMd = (wellType === 'vertical') ? hTvdNum : hMdNum;
+      if (!Number.isFinite(effHoleMd) || effHoleMd <= 0) {
+        return {
+          accepted: false,
+          value: String(prevValidRaw ?? ''),
+          reasonCode: 'NEED_HOLE_MD',
+          message: wellType === 'vertical' ? 'Enter Hole TVD first' : 'Enter Hole MD first'
+        };
+      }
+      if (Number.isFinite(candNum) && candNum > effHoleMd) {
+        return {
+          accepted: false,
+          value: String(prevValidRaw ?? ''),
+          reasonCode: 'EXCEEDS_HOLE_MD',
+          message: `Shoe MD cannot be greater than Hole MD (${fmtCleanDepthVal(effHoleMd)}${u})`
+        };
+      }
+    }
+
+    return { accepted: true, value: trimmed, num: candNum };
+  }
+
+  /**
+   * Automatically reconciles/clamps Shoe TVD & Shoe MD when Hole TVD or Hole MD is lowered
+   * or cleared so the UI never stays in a Shoe > Hole invalid state.
+   */
+  function reconcileDepthsOnHoleChange({
+    changedField,
+    wellType = 'vertical',
+    holeTVD = '',
+    holeMD = '',
+    shoeTVD = '',
+    shoeMD = ''
+  }) {
+    let nextHoleTvd = holeTVD === undefined || holeTVD === null ? '' : String(holeTVD).trim();
+    let nextHoleMd = holeMD === undefined || holeMD === null ? '' : String(holeMD).trim();
+    let nextShoeTvd = shoeTVD === undefined || shoeTVD === null ? '' : String(shoeTVD).trim();
+    let nextShoeMd = shoeMD === undefined || shoeMD === null ? '' : String(shoeMD).trim();
+    const notices = {};
+
+    if (wellType === 'vertical') {
+      if (changedField === 'holeMD') {
+        nextHoleTvd = nextHoleMd;
+      } else {
+        nextHoleMd = nextHoleTvd;
+      }
+      const hVal = parseCleanDepthNum(nextHoleTvd);
+      const sVal = parseCleanDepthNum(nextShoeTvd);
+      if (!Number.isFinite(hVal) || hVal <= 0) {
+        if (nextShoeTvd !== '' || nextShoeMd !== '') {
+          nextShoeTvd = '';
+          nextShoeMd = '';
+          notices.shoeTVD = 'Enter Hole TVD first';
+        }
+      } else if (Number.isFinite(sVal) && sVal > hVal) {
+        const clamped = fmtCleanDepthVal(hVal);
+        nextShoeTvd = clamped;
+        nextShoeMd = clamped;
+        notices.shoeTVD = 'Shoe TVD adjusted to match Hole TVD';
+      } else {
+        nextShoeMd = nextShoeTvd;
+      }
+      return {
+        holeTVD: nextHoleTvd,
+        holeMD: nextHoleMd,
+        shoeTVD: nextShoeTvd,
+        shoeMD: nextShoeMd,
+        notices
+      };
+    }
+
+    // Horizontal Well
+    if (changedField === 'holeTVD') {
+      const hTvdVal = parseCleanDepthNum(nextHoleTvd);
+      const sTvdVal = parseCleanDepthNum(nextShoeTvd);
+      if (!Number.isFinite(hTvdVal) || hTvdVal <= 0) {
+        if (nextShoeTvd !== '') {
+          nextShoeTvd = '';
+          notices.shoeTVD = 'Enter Hole TVD first';
+        }
+      } else if (Number.isFinite(sTvdVal) && sTvdVal > hTvdVal) {
+        nextShoeTvd = fmtCleanDepthVal(hTvdVal);
+        notices.shoeTVD = 'Shoe TVD adjusted to match Hole TVD';
+      }
+    }
+
+    if (changedField === 'holeMD' || changedField === 'holeTVD') {
+      const hMdVal = parseCleanDepthNum(nextHoleMd);
+      const sMdVal = parseCleanDepthNum(nextShoeMd);
+      if (!Number.isFinite(hMdVal) || hMdVal <= 0) {
+        if (nextShoeMd !== '' && changedField === 'holeMD') {
+          nextShoeMd = '';
+          notices.shoeMD = 'Enter Hole MD first';
+        }
+      } else if (Number.isFinite(sMdVal) && sMdVal > hMdVal) {
+        nextShoeMd = fmtCleanDepthVal(hMdVal);
+        notices.shoeMD = 'Shoe MD adjusted to match Hole MD';
+      }
+    }
+
+    return {
+      holeTVD: nextHoleTvd,
+      holeMD: nextHoleMd,
+      shoeTVD: nextShoeTvd,
+      shoeMD: nextShoeMd,
+      notices
+    };
+  }
+
+  /**
+   * Single shared validator enforcing Rules 1-5 across all wellbore calculators
+   * (Surface Stack, Subsea Riserless, Subsea With Riser, Vertical & Horizontal).
+   */
+  function validateWellboreDepths({
+    holeTVD,
+    holeMD,
+    shoeTVD,
+    shoeMD,
+    wellType = 'vertical',
+    isRiserless = false,
+    seabedDepth = '',
+    unitLabel = 'm',
+    requirePositive = false
+  }) {
+    const u = unitLabel ? ` ${unitLabel}` : '';
+    const errors = [];
+    const byField = {};
+    const addErr = (field, message) => {
+      errors.push({ field, message });
+      if (!byField[field]) byField[field] = message;
+    };
+
+    const rawCheck = [
+      ['holeTVD', holeTVD, 'Hole TVD'],
+      ['holeMD', holeMD, 'Hole MD'],
+      ['shoeTVD', shoeTVD, 'Shoe TVD'],
+      ['shoeMD', shoeMD, 'Shoe MD']
+    ];
+
+    rawCheck.forEach(([key, val, label]) => {
+      if (val === undefined || val === null || String(val).trim() === '') return;
+      if (typeof val === 'number') {
+        if (!Number.isFinite(val) || val < 0) addErr(key, `${label} must be >= 0`);
+      } else if (!isValidNonNegDecimalString(String(val))) {
+        addErr(key, `${label} must be a non-negative number`);
+      }
+    });
+
+    const hTVD = parseCleanDepthNum(holeTVD);
+    const hMD = parseCleanDepthNum(holeMD);
+    const sTVD = parseCleanDepthNum(shoeTVD);
+    const sMD = parseCleanDepthNum(shoeMD);
+
+    if (requirePositive) {
+      if (!Number.isFinite(hTVD) || hTVD <= 0) addErr('holeTVD', 'Hole TVD must be greater than 0');
+      if (!Number.isFinite(hMD) || hMD <= 0) addErr('holeMD', 'Hole MD must be greater than 0');
+      if (!Number.isFinite(sTVD) || sTVD <= 0) addErr('shoeTVD', 'Shoe TVD must be greater than 0');
+      if (!Number.isFinite(sMD) || sMD <= 0) addErr('shoeMD', 'Shoe MD must be greater than 0');
+    }
+
+    // Rule 1: Shoe TVD <= Hole TVD
+    if (Number.isFinite(sTVD) && (!Number.isFinite(hTVD) || hTVD <= 0)) {
+      addErr('shoeTVD', 'Enter Hole TVD first');
+    } else if (Number.isFinite(sTVD) && Number.isFinite(hTVD) && hTVD > 0 && sTVD > hTVD) {
+      addErr('shoeTVD', `Shoe TVD cannot be greater than Hole TVD (${fmtCleanDepthVal(hTVD)}${u})`);
+    }
+
+    // Rule 2: Shoe MD <= Hole MD
+    if (Number.isFinite(sMD) && (!Number.isFinite(hMD) || hMD <= 0)) {
+      addErr('shoeMD', wellType === 'vertical' ? 'Enter Hole TVD first' : 'Enter Hole MD first');
+    } else if (Number.isFinite(sMD) && Number.isFinite(hMD) && hMD > 0 && sMD > hMD) {
+      addErr('shoeMD', `Shoe MD cannot be greater than Hole MD (${fmtCleanDepthVal(hMD)}${u})`);
+    }
+
+    // Rule 3: MD >= TVD
+    if (Number.isFinite(hMD) && Number.isFinite(hTVD) && hTVD > 0 && hMD < hTVD) {
+      addErr('holeMD', `Hole MD cannot be less than Hole TVD (${fmtCleanDepthVal(hTVD)}${u})`);
+    }
+    if (Number.isFinite(sMD) && Number.isFinite(sTVD) && sTVD > 0 && sMD < sTVD) {
+      addErr('shoeMD', `Shoe MD cannot be less than Shoe TVD (${fmtCleanDepthVal(sTVD)}${u})`);
+    }
+
+    // Rule 5: Riserless mode - Seabed Depth > 0 and < Shoe MD
+    if (isRiserless) {
+      const sb = parseCleanDepthNum(seabedDepth);
+      if (requirePositive && (!Number.isFinite(sb) || sb <= 0)) {
+        addErr('seabedDepth', 'Seabed depth must be greater than 0');
+      } else if (Number.isFinite(sb) && sb > 0 && Number.isFinite(sMD) && sMD > 0 && sb >= sMD) {
+        addErr('shoeMD', 'Shoe is above the seabed');
+      }
+    }
+
+    return {
+      valid: errors.length === 0,
+      errors,
+      byField
+    };
+  }
+
   return {
     getIntersect,
     roundKmw,
     calculateVolumesAndStrokes,
     calculateMarineSegmentVolumes,
     solveMarineElevations,
+    isValidNonNegDecimalString,
+    parseCleanDepthNum,
+    guardDepthInputChange,
+    reconcileDepthsOnHoleChange,
+    validateWellboreDepths,
     validateWellControlInputs,
     getPressureStatus,
     calculateKillSheet,

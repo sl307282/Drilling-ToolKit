@@ -5705,16 +5705,18 @@ function renderCalculations() {
       <div class="form-group">
         <label>${t('Hole TVD', 'Hole TVD')} (${dUnit})</label>
         <div style="position:relative; width:100%;">
-          <input type="number" step="any" class="form-input" id="hole-tvd-calc" value="${state.calcInputs.holeTVD || defaultMD}" style="width:100%; padding-right:25px;">
+          <input type="text" inputmode="decimal" autocomplete="off" class="form-input" id="hole-tvd-calc" value="${state.calcInputs.holeTVD !== undefined && state.calcInputs.holeTVD !== null && state.calcInputs.holeTVD !== '' ? state.calcInputs.holeTVD : defaultMD}" style="width:100%; padding-right:25px;">
           ${editIcon}
         </div>
+        <div id="hole-tvd-hint" class="wc-depth-hint"></div>
       </div>
       <div class="form-group">
         <label>${t('Hole MD', 'Hole MD')} (${dUnit})</label>
         <div style="position:relative; width:100%;">
-          <input type="number" step="any" class="form-input" id="hole-md-calc" value="${state.calcInputs.holeMD || defaultMD}" ${state.calcInputs.wellType === 'vertical' ? 'disabled style="background-color:var(--input-disabled-bg); width:100%;"' : 'style="width:100%; padding-right:25px;"'}>
+          <input type="text" inputmode="decimal" autocomplete="off" class="form-input" id="hole-md-calc" value="${state.calcInputs.holeMD !== undefined && state.calcInputs.holeMD !== null && state.calcInputs.holeMD !== '' ? state.calcInputs.holeMD : defaultMD}" ${state.calcInputs.wellType === 'vertical' ? 'disabled style="background-color:var(--input-disabled-bg); width:100%;"' : 'style="width:100%; padding-right:25px;"'}>
           ${state.calcInputs.wellType === 'vertical' ? '' : editIcon}
         </div>
+        <div id="hole-md-hint" class="wc-depth-hint"></div>
       </div>
     </div>
 
@@ -5722,16 +5724,18 @@ function renderCalculations() {
       <div class="form-group">
         <label>${t('Shoe TVD', 'Shoe TVD')} (${dUnit})</label>
         <div style="position:relative; width:100%;">
-          <input type="number" step="any" class="form-input" id="shoe-tvd-calc" value="${state.calcInputs.shoeTVD || defaultShoe}" style="width:100%; padding-right:25px;">
+          <input type="text" inputmode="decimal" autocomplete="off" class="form-input" id="shoe-tvd-calc" value="${state.calcInputs.shoeTVD !== undefined && state.calcInputs.shoeTVD !== null && state.calcInputs.shoeTVD !== '' ? state.calcInputs.shoeTVD : defaultShoe}" style="width:100%; padding-right:25px;">
           ${editIcon}
         </div>
+        <div id="shoe-tvd-hint" class="wc-depth-hint"></div>
       </div>
       <div class="form-group">
         <label>${t('Shoe MD', 'Shoe MD')} (${dUnit})</label>
         <div style="position:relative; width:100%;">
-          <input type="number" step="any" class="form-input" id="shoe-md-calc" value="${state.calcInputs.shoeMD || defaultShoe}" ${state.calcInputs.wellType === 'vertical' ? 'disabled style="background-color:var(--input-disabled-bg); width:100%;"' : 'style="width:100%; padding-right:25px;"'}>
+          <input type="text" inputmode="decimal" autocomplete="off" class="form-input" id="shoe-md-calc" value="${state.calcInputs.shoeMD !== undefined && state.calcInputs.shoeMD !== null && state.calcInputs.shoeMD !== '' ? state.calcInputs.shoeMD : defaultShoe}" ${state.calcInputs.wellType === 'vertical' ? 'disabled style="background-color:var(--input-disabled-bg); width:100%;"' : 'style="width:100%; padding-right:25px;"'}>
           ${state.calcInputs.wellType === 'vertical' ? '' : editIcon}
         </div>
+        <div id="shoe-md-hint" class="wc-depth-hint"></div>
         ${isRiserlessSubsea ? '<div id="shoe-md-marine-error" class="validation-error" style="color:var(--danger-color, #d32f2f); font-size:0.75rem; margin-top:4px; display:none;"></div>' : ''}
       </div>
     </div>
@@ -5954,11 +5958,17 @@ function renderCalculations() {
 
   const syncStateFromInputs = () => {
     const getVal = (el) => el && el.value !== '' ? (parseFloat(String(el.value).replace(',', '.')) || 0) : '';
+    const getStrictDepthVal = (el) => {
+      if (!el || String(el.value).trim() === '') return '';
+      const raw = String(el.value).trim();
+      const parsed = WellControlEngine.parseCleanDepthNum(raw);
+      return Number.isFinite(parsed) ? parsed : raw;
+    };
 
-    state.calcInputs.holeMD = getVal(holeMEl);
-    state.calcInputs.holeTVD = holeTEl ? getVal(holeTEl) : state.calcInputs.holeMD;
-    state.calcInputs.shoeMD = getVal(shoeMEl);
-    state.calcInputs.shoeTVD = shoeTEl ? getVal(shoeTEl) : state.calcInputs.shoeMD;
+    state.calcInputs.holeMD = getStrictDepthVal(holeMEl);
+    state.calcInputs.holeTVD = holeTEl ? getStrictDepthVal(holeTEl) : state.calcInputs.holeMD;
+    state.calcInputs.shoeMD = getStrictDepthVal(shoeMEl);
+    state.calcInputs.shoeTVD = shoeTEl ? getStrictDepthVal(shoeTEl) : state.calcInputs.shoeMD;
 
     state.calcInputs.dcLength = getVal(dcEl);
     state.calcInputs.dcLength2 = getVal(container.querySelector('#' + 'dc-len-calc-2'));
@@ -6046,47 +6056,238 @@ function renderCalculations() {
     });
   }
 
-  // Sync inputs
-  holeMEl.addEventListener('input', () => {
-    if (state.calcInputs.wellType === 'vertical') {
-      holeTEl.value = holeMEl.value;
-    }
-    updateDPLength();
-    if (isRiserlessSubsea) validateMarineElevations();
-    syncStateFromInputs();
-    runCalculationsEngine(); // reactive update
-  });
+  // Shared Wellbore Depth Validation, Hints, Input Guard & Clamping
+  const depthEls = {
+    holeTVD: holeTEl,
+    holeMD: holeMEl,
+    shoeTVD: shoeTEl,
+    shoeMD: shoeMEl
+  };
+  const depthHintEls = {
+    holeTVD: container.querySelector('#hole-tvd-hint'),
+    holeMD: container.querySelector('#hole-md-hint'),
+    shoeTVD: container.querySelector('#shoe-tvd-hint'),
+    shoeMD: container.querySelector('#shoe-md-hint')
+  };
+  const depthLastValid = {
+    holeTVD: holeTEl ? String(holeTEl.value ?? '') : '',
+    holeMD: holeMEl ? String(holeMEl.value ?? '') : '',
+    shoeTVD: shoeTEl ? String(shoeTEl.value ?? '') : '',
+    shoeMD: shoeMEl ? String(shoeMEl.value ?? '') : ''
+  };
+  const depthPreSel = {};
+  const depthFlashState = {};
+  const depthFlashTimers = {};
 
-  if (holeTEl) {
-    holeTEl.addEventListener('input', () => {
-      if (state.calcInputs.wellType === 'vertical') {
-        holeMEl.value = holeTEl.value;
-      }
-      updateDPLength();
-      if (isRiserlessSubsea) validateMarineElevations();
-      syncStateFromInputs();
-      runCalculationsEngine();
+  const setDepthHint = (fieldKey, text, mode = 'hint') => {
+    const hEl = depthHintEls[fieldKey];
+    if (!hEl) return;
+    hEl.textContent = text ? t(text, text) : '';
+    hEl.classList.remove('is-error', 'is-notice');
+    if (mode === 'error') hEl.classList.add('is-error');
+    else if (mode === 'notice') hEl.classList.add('is-notice');
+  };
+
+  const updateDepthValidationUI = ({ requirePositive = false } = {}) => {
+    const seabedVal = isRiserlessSubsea ? (container.querySelector('#marine-seabed-depth')?.value || '') : '';
+    const vRes = WellControlEngine.validateWellboreDepths({
+      holeTVD: holeTEl ? holeTEl.value : '',
+      holeMD: holeMEl ? holeMEl.value : '',
+      shoeTVD: shoeTEl ? shoeTEl.value : '',
+      shoeMD: shoeMEl ? shoeMEl.value : '',
+      wellType: state.calcInputs.wellType,
+      isRiserless: isRiserlessSubsea,
+      seabedDepth: seabedVal,
+      unitLabel: dUnit,
+      requirePositive
     });
-  }
 
-  shoeMEl.addEventListener('input', () => {
-    if (state.calcInputs.wellType === 'vertical') {
-      shoeTEl.value = shoeMEl.value;
+    const hTvdNum = WellControlEngine.parseCleanDepthNum(holeTEl ? holeTEl.value : '');
+    const hMdNum = WellControlEngine.parseCleanDepthNum(holeMEl ? holeMEl.value : '');
+    const sTvdNum = WellControlEngine.parseCleanDepthNum(shoeTEl ? shoeTEl.value : '');
+
+    ['holeTVD', 'holeMD', 'shoeTVD', 'shoeMD'].forEach((f) => {
+      const el = depthEls[f];
+      if (!el) return;
+      const flash = depthFlashState[f];
+      const errMsg = vRes.byField[f];
+
+      if (errMsg) {
+        el.classList.add('wc-input-invalid');
+      } else {
+        el.classList.remove('wc-input-invalid');
+      }
+
+      if (flash) {
+        setDepthHint(f, flash.text, flash.mode);
+        return;
+      }
+
+      if (errMsg) {
+        setDepthHint(f, errMsg, 'error');
+        return;
+      }
+
+      // Helper hints when valid / idle
+      if (f === 'shoeTVD') {
+        if (!Number.isFinite(hTvdNum) || hTvdNum <= 0) {
+          setDepthHint(f, 'Enter Hole TVD first', 'hint');
+        } else {
+          setDepthHint(f, `${t('Max:', 'Max:')} ${holeTEl.value.trim()} ${dUnit}`, 'hint');
+        }
+      } else if (f === 'shoeMD') {
+        if (state.calcInputs.wellType === 'vertical') {
+          if (!Number.isFinite(hTvdNum) || hTvdNum <= 0) {
+            setDepthHint(f, 'Enter Hole TVD first', 'hint');
+          } else {
+            setDepthHint(f, `${t('Max:', 'Max:')} ${holeTEl.value.trim()} ${dUnit}`, 'hint');
+          }
+        } else {
+          if (!Number.isFinite(hMdNum) || hMdNum <= 0) {
+            setDepthHint(f, (!Number.isFinite(hTvdNum) || hTvdNum <= 0) ? 'Enter Hole TVD first' : 'Enter Hole MD first', 'hint');
+          } else if (Number.isFinite(sTvdNum) && sTvdNum > 0) {
+            setDepthHint(f, `${t('Min:', 'Min:')} ${shoeTEl.value.trim()} ${dUnit} • ${t('Max:', 'Max:')} ${holeMEl.value.trim()} ${dUnit}`, 'hint');
+          } else {
+            setDepthHint(f, `${t('Max:', 'Max:')} ${holeMEl.value.trim()} ${dUnit}`, 'hint');
+          }
+        }
+      } else if (f === 'holeMD' && state.calcInputs.wellType === 'horizontal' && Number.isFinite(hTvdNum) && hTvdNum > 0) {
+        setDepthHint(f, `${t('Min:', 'Min:')} ${holeTEl.value.trim()} ${dUnit}`, 'hint');
+      } else {
+        setDepthHint(f, '', 'hint');
+      }
+    });
+
+    return vRes;
+  };
+
+  const flashDepthRejection = (fieldKey, message) => {
+    const el = depthEls[fieldKey];
+    if (depthFlashTimers[fieldKey]) clearTimeout(depthFlashTimers[fieldKey]);
+    depthFlashState[fieldKey] = { text: message, mode: 'error' };
+    if (el) el.classList.add('wc-input-error-flash');
+    updateDepthValidationUI();
+    depthFlashTimers[fieldKey] = setTimeout(() => {
+      delete depthFlashState[fieldKey];
+      if (el) el.classList.remove('wc-input-error-flash');
+      updateDepthValidationUI();
+    }, 1500);
+  };
+
+  const showDepthAdjustmentNotice = (fieldKey, message) => {
+    if (depthFlashTimers[fieldKey]) clearTimeout(depthFlashTimers[fieldKey]);
+    depthFlashState[fieldKey] = { text: message, mode: 'notice' };
+    updateDepthValidationUI();
+    depthFlashTimers[fieldKey] = setTimeout(() => {
+      delete depthFlashState[fieldKey];
+      updateDepthValidationUI();
+    }, 3500);
+  };
+
+  const handleDepthInputEvent = (fieldKey) => {
+    const el = depthEls[fieldKey];
+    if (!el) return;
+
+    const guard = WellControlEngine.guardDepthInputChange({
+      field: fieldKey,
+      candidateRaw: el.value,
+      prevValidRaw: depthLastValid[fieldKey],
+      wellType: state.calcInputs.wellType,
+      holeTVD: holeTEl ? holeTEl.value : '',
+      holeMD: holeMEl ? holeMEl.value : '',
+      unitLabel: dUnit
+    });
+
+    if (!guard.accepted) {
+      el.value = guard.value;
+      const sel = depthPreSel[fieldKey];
+      if (sel && typeof el.setSelectionRange === 'function') {
+        try {
+          const maxLen = el.value.length;
+          el.setSelectionRange(Math.min(sel.start ?? maxLen, maxLen), Math.min(sel.end ?? maxLen, maxLen));
+        } catch (_) {}
+      }
+      flashDepthRejection(fieldKey, guard.message);
+      return;
     }
+
+    // Clear transient flash notice on valid edit of the field
+    if (depthFlashState[fieldKey]) {
+      if (depthFlashTimers[fieldKey]) clearTimeout(depthFlashTimers[fieldKey]);
+      delete depthFlashState[fieldKey];
+      el.classList.remove('wc-input-error-flash');
+    }
+
+    depthLastValid[fieldKey] = guard.value;
+
+    if (fieldKey === 'holeTVD' || fieldKey === 'holeMD') {
+      // Clear stale error flashes on dependent Shoe fields when Hole depth changes
+      ['shoeTVD', 'shoeMD'].forEach((sf) => {
+        if (depthFlashState[sf] && depthFlashState[sf].mode === 'error') {
+          if (depthFlashTimers[sf]) clearTimeout(depthFlashTimers[sf]);
+          delete depthFlashState[sf];
+          if (depthEls[sf]) depthEls[sf].classList.remove('wc-input-error-flash');
+        }
+      });
+      const rec = WellControlEngine.reconcileDepthsOnHoleChange({
+        changedField: fieldKey,
+        wellType: state.calcInputs.wellType,
+        holeTVD: holeTEl ? holeTEl.value : '',
+        holeMD: holeMEl ? holeMEl.value : '',
+        shoeTVD: shoeTEl ? shoeTEl.value : '',
+        shoeMD: shoeMEl ? shoeMEl.value : ''
+      });
+      if (holeTEl && holeTEl.value !== rec.holeTVD) holeTEl.value = rec.holeTVD;
+      if (holeMEl && holeMEl.value !== rec.holeMD) holeMEl.value = rec.holeMD;
+      if (shoeTEl && shoeTEl.value !== rec.shoeTVD) shoeTEl.value = rec.shoeTVD;
+      if (shoeMEl && shoeMEl.value !== rec.shoeMD) shoeMEl.value = rec.shoeMD;
+      depthLastValid.holeTVD = rec.holeTVD;
+      depthLastValid.holeMD = rec.holeMD;
+      depthLastValid.shoeTVD = rec.shoeTVD;
+      depthLastValid.shoeMD = rec.shoeMD;
+      if (rec.notices && rec.notices.shoeTVD) showDepthAdjustmentNotice('shoeTVD', rec.notices.shoeTVD);
+      if (rec.notices && rec.notices.shoeMD) showDepthAdjustmentNotice('shoeMD', rec.notices.shoeMD);
+    } else if (fieldKey === 'shoeTVD' && state.calcInputs.wellType === 'vertical' && shoeMEl) {
+      shoeMEl.value = shoeTEl.value;
+      depthLastValid.shoeMD = shoeMEl.value;
+    }
+
+    updateDPLength();
+    updateDepthValidationUI();
     if (isRiserlessSubsea) validateMarineElevations();
     syncStateFromInputs();
     runCalculationsEngine();
+  };
+
+  ['holeTVD', 'holeMD', 'shoeTVD', 'shoeMD'].forEach((fieldKey) => {
+    const el = depthEls[fieldKey];
+    if (!el) return;
+    const captureSel = () => {
+      try {
+        depthPreSel[fieldKey] = { start: el.selectionStart, end: el.selectionEnd };
+      } catch (_) {}
+    };
+    el.addEventListener('focus', captureSel);
+    el.addEventListener('mouseup', captureSel);
+    el.addEventListener('keyup', captureSel);
+    el.addEventListener('beforeinput', captureSel);
+    el.addEventListener('input', () => handleDepthInputEvent(fieldKey));
+    el.addEventListener('change', () => handleDepthInputEvent(fieldKey));
   });
 
-  if (shoeTEl) {
-    shoeTEl.addEventListener('input', () => {
-      if (state.calcInputs.wellType === 'vertical') {
-        shoeMEl.value = shoeTEl.value;
-      }
-      if (isRiserlessSubsea) validateMarineElevations();
-      syncStateFromInputs();
-      runCalculationsEngine();
-    });
+  // Initial depth validation check on render (catches invalid restored history or saved state immediately)
+  const initialDepthCheck = updateDepthValidationUI();
+  if (!initialDepthCheck.valid) {
+    const wasRun = !!state.calcInputs.hasRun;
+    state.calcInputs.hasRun = false;
+    localStorage.setItem('calcInputs', JSON.stringify(state.calcInputs));
+    resultsContainer.style.display = 'none';
+    resultsContainer.innerHTML = '';
+    const ksEl = container.querySelector('#kill-sheet-btn-card');
+    if (ksEl) ksEl.style.display = 'none';
+    if (wasRun && initialDepthCheck.errors[0]) {
+      showToast(t(initialDepthCheck.errors[0].message, initialDepthCheck.errors[0].message));
+    }
   }
 
   dcEl.addEventListener('input', () => {
@@ -6418,26 +6619,19 @@ function renderCalculations() {
         return;
       }
 
-      // Logical Validation: Shoe depth must not exceed Hole depth
-      const hTVD = parseFloat(state.calcInputs.holeTVD);
-      const sTVD = parseFloat(state.calcInputs.shoeTVD);
-      const hMD = parseFloat(state.calcInputs.holeMD);
-      const sMD = parseFloat(state.calcInputs.shoeMD);
-      
-      let logicalError = false;
-      if (!isNaN(hTVD) && !isNaN(sTVD) && sTVD > hTVD) {
-        const el = container.querySelector('#shoe-tvd-calc');
-        if (el) el.style.border = '2px solid var(--accent-color)';
-        logicalError = true;
-      }
-      if (!isNaN(hMD) && !isNaN(sMD) && sMD > hMD) {
-        const el = container.querySelector('#shoe-md-calc');
-        if (el) el.style.border = '2px solid var(--accent-color)';
-        logicalError = true;
-      }
-
-      if (logicalError) {
-        showToast("Shoe depth cannot exceed Hole depth.");
+      // Shared Wellbore Depth Safety Net (Rules 1-5)
+      const finalDepthCheck = updateDepthValidationUI({ requirePositive: true });
+      if (!finalDepthCheck.valid) {
+        state.calcInputs.hasRun = false;
+        const rWrap = container.querySelector('#results-dashboard-wrapper');
+        if (rWrap) {
+          rWrap.style.display = 'none';
+          rWrap.innerHTML = '';
+        }
+        const ksCardErr = container.querySelector('#kill-sheet-btn-card');
+        if (ksCardErr) ksCardErr.style.display = 'none';
+        const firstErr = finalDepthCheck.errors[0];
+        showToast(firstErr ? t(firstErr.message, firstErr.message) : t('Verify wellbore depth entries.', 'Verify wellbore depth entries.'));
         return;
       }
 
@@ -6580,7 +6774,8 @@ function fitWcMetricValues(wrapperEl) {
 
 // Engine to compute values and update Dashboard Results
 function runCalculationsEngine() {
-  const resultsWrapper = document.getElementById('results-dashboard-wrapper');
+  const activeContainer = document.getElementById(`calculations-container-${state.flowType}`) || document;
+  const resultsWrapper = activeContainer.querySelector('#results-dashboard-wrapper') || document.getElementById('results-dashboard-wrapper');
   if (!resultsWrapper) return;
 
   const inputs = state.calcInputs;
@@ -6589,10 +6784,6 @@ function runCalculationsEngine() {
   const isBbl = (unit === 'bbl/m' || unit === 'bbl/ft');
   const isBblFt = (unit === 'bbl/ft');
 
-  // Resolve capacities into L/m for standardized calculation
-  // Inputs might be entered in feet if unit is bbl/ft.
-  // We perform math in meters and L/m, then convert the output to target unit (Liters or Barrels).
-
   const isRiserless = (state.flowType === 'subsea' && (state.hasRiser === false || state.sectionType === 'riserless'));
   if (isRiserless) {
     inputs.riserLength = 0;
@@ -6600,6 +6791,27 @@ function runCalculationsEngine() {
     inputs.airGap = 0;
     inputs.waterDepth = 0;
     inputs.bopStatus = 'open';
+  }
+
+  // Final calculation safety guard: never calculate or display results if wellbore depth rules are violated
+  const engineDepthCheck = WellControlEngine.validateWellboreDepths({
+    holeTVD: inputs.holeTVD,
+    holeMD: inputs.holeMD,
+    shoeTVD: inputs.shoeTVD,
+    shoeMD: inputs.shoeMD,
+    wellType: inputs.wellType || 'vertical',
+    isRiserless,
+    seabedDepth: isRiserless ? inputs.marineSeabedDepth : '',
+    unitLabel: isBblFt ? 'ft' : 'm',
+    requirePositive: false
+  });
+  if (!engineDepthCheck.valid) {
+    inputs.hasRun = false;
+    resultsWrapper.style.display = 'none';
+    resultsWrapper.innerHTML = '';
+    const ksCard = activeContainer.querySelector('#kill-sheet-btn-card') || document.getElementById('kill-sheet-btn-card');
+    if (ksCard) ksCard.style.display = 'none';
+    return;
   }
 
   // Converters to meter scale - safe against null, undefined or empty string
