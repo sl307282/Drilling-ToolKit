@@ -1745,6 +1745,156 @@
     };
   }
 
+  // =========================================================================
+  // SHARED AUTO-CALCULATED DP 1 LENGTH & STRING COMPONENT GUARDS
+  // Formula: DP 1 Length = Hole MD - sum(ALL other active string component lengths)
+  // =========================================================================
+  function sumOtherStringComponents(components, excludeKey = null) {
+    let sum = 0;
+    let hasInvalid = false;
+    const entries = Array.isArray(components)
+      ? components.map((v, i) => [String(i), v])
+      : Object.entries(components || {});
+
+    for (const [k, rawVal] of entries) {
+      if (excludeKey !== null && k === excludeKey) continue;
+      if (rawVal === undefined || rawVal === null) continue;
+      const str = String(rawVal).trim();
+      if (str === '' || str === '.') continue;
+      if (!isValidNonNegDecimalString(str)) {
+        hasInvalid = true;
+        continue;
+      }
+      const num = parseCleanDepthNum(str);
+      if (Number.isFinite(num)) sum += num;
+    }
+    return {
+      sum: Math.round(sum * 1000000) / 1000000,
+      hasInvalid
+    };
+  }
+
+  function computeAutoDpLength({ holeMD, components = {}, unitLabel = 'm' }) {
+    const u = unitLabel ? ` ${unitLabel}` : '';
+    const hMdNum = parseCleanDepthNum(holeMD);
+    const { sum: otherSum, hasInvalid } = sumOtherStringComponents(components);
+
+    if (!Number.isFinite(hMdNum) || hMdNum <= 0) {
+      return {
+        valid: !hasInvalid,
+        hasHoleMD: false,
+        exceedsHoleMD: false,
+        excess: 0,
+        otherSum,
+        dpLength: '',
+        display: '-',
+        message: hasInvalid ? 'String component lengths must be non-negative numbers' : ''
+      };
+    }
+
+    if (hasInvalid) {
+      return {
+        valid: false,
+        hasHoleMD: true,
+        exceedsHoleMD: false,
+        excess: 0,
+        otherSum,
+        dpLength: '',
+        display: '-',
+        message: 'String component lengths must be non-negative numbers'
+      };
+    }
+
+    const diff = Math.round((hMdNum - otherSum) * 1000000) / 1000000;
+    if (diff < 0) {
+      const excess = Math.round((otherSum - hMdNum) * 1000000) / 1000000;
+      return {
+        valid: false,
+        hasHoleMD: true,
+        exceedsHoleMD: true,
+        excess,
+        otherSum,
+        dpLength: '',
+        display: '-',
+        message: `String components exceed Hole MD by ${fmtCleanDepthVal(excess)}${u}`
+      };
+    }
+
+    const dpVal = diff === 0 ? 0 : diff;
+    return {
+      valid: true,
+      hasHoleMD: true,
+      exceedsHoleMD: false,
+      excess: 0,
+      otherSum,
+      dpLength: dpVal,
+      display: dpVal.toFixed(1),
+      message: ''
+    };
+  }
+
+  function guardStringComponentInput({
+    field,
+    candidateRaw,
+    prevValidRaw = '',
+    holeMD = '',
+    components = {},
+    unitLabel = 'm'
+  }) {
+    const rawStr = candidateRaw === undefined || candidateRaw === null ? '' : String(candidateRaw);
+    const trimmed = rawStr.trim();
+    const u = unitLabel ? ` ${unitLabel}` : '';
+
+    if (trimmed !== rawStr && rawStr !== '') {
+      if (trimmed === '' || !isValidNonNegDecimalString(trimmed)) {
+        return {
+          accepted: false,
+          value: String(prevValidRaw ?? ''),
+          reasonCode: 'INVALID_FORMAT',
+          message: 'Enter numbers only (no negatives or letters)'
+        };
+      }
+    }
+
+    if (trimmed === '' || trimmed === '.') {
+      return { accepted: true, value: trimmed, num: NaN };
+    }
+
+    if (!isValidNonNegDecimalString(trimmed)) {
+      return {
+        accepted: false,
+        value: String(prevValidRaw ?? ''),
+        reasonCode: 'INVALID_FORMAT',
+        message: 'Enter a valid non-negative number'
+      };
+    }
+
+    const candNum = parseCleanDepthNum(trimmed);
+    const prevNum = parseCleanDepthNum(prevValidRaw);
+    const hMdNum = parseCleanDepthNum(holeMD);
+
+    if (Number.isFinite(hMdNum) && hMdNum > 0 && Number.isFinite(candNum)) {
+      const { sum: otherExceptThis } = sumOtherStringComponents(components, field);
+      const maxAllowed = Math.max(0, Math.round((hMdNum - otherExceptThis) * 1000000) / 1000000);
+      const isDecreasing = Number.isFinite(prevNum) && candNum < prevNum;
+      if (candNum > maxAllowed && !isDecreasing) {
+        return {
+          accepted: false,
+          value: String(prevValidRaw ?? ''),
+          reasonCode: 'EXCEEDS_HOLE_MD',
+          maxAllowed,
+          message: `Exceeds Hole MD (Max: ${fmtCleanDepthVal(maxAllowed)}${u})`
+        };
+      }
+    }
+
+    return { accepted: true, value: trimmed, num: candNum };
+  }
+
+  function validateStringComponents({ holeMD, components = {}, unitLabel = 'm' }) {
+    return computeAutoDpLength({ holeMD, components, unitLabel });
+  }
+
   return {
     getIntersect,
     roundKmw,
@@ -1756,6 +1906,9 @@
     guardDepthInputChange,
     reconcileDepthsOnHoleChange,
     validateWellboreDepths,
+    computeAutoDpLength,
+    guardStringComponentInput,
+    validateStringComponents,
     validateWellControlInputs,
     getPressureStatus,
     calculateKillSheet,

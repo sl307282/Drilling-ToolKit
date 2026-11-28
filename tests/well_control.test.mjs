@@ -1103,6 +1103,119 @@ assert.ok(vRule5.byField.shoeMD.includes('seabed'), 'Enforces Riserless Seabed <
 
 console.log('PASSED: Shared wellbore depth validation, input guard, and clamping verified!\n');
 
+// TEST 13: Shared Auto DP 1 Calculation & String Component Guards
+console.log('--- TEST 13: Shared Auto DP 1 Calculation & String Component Guards ---');
+assert.strictEqual(typeof WellControlEngine.computeAutoDpLength, 'function');
+assert.strictEqual(typeof WellControlEngine.guardStringComponentInput, 'function');
+assert.strictEqual(typeof WellControlEngine.validateStringComponents, 'function');
+
+// Standard 17.5" case: Hole MD 6000, DC 400, HWDP 400 -> 5200.0
+const dpCase1 = WellControlEngine.computeAutoDpLength({
+  holeMD: '6000',
+  components: { dcLength: '400', hwdpLength: '400' },
+  unitLabel: 'm'
+});
+assert.strictEqual(dpCase1.valid, true);
+assert.strictEqual(dpCase1.dpLength, 5200);
+assert.strictEqual(dpCase1.display, '5200.0');
+
+// Change DC to 500 -> 5100.0; clear HWDP -> 5500.0; multi-tier components summed
+const dpCase2 = WellControlEngine.computeAutoDpLength({
+  holeMD: '6000',
+  components: { dcLength: '500', hwdpLength: '' },
+  unitLabel: 'm'
+});
+assert.strictEqual(dpCase2.display, '5500.0', 'Empty HWDP treated as 0');
+
+const dpMulti = WellControlEngine.computeAutoDpLength({
+  holeMD: '6000',
+  components: { dcLength: '200', dcLength2: '150', dcLength3: '50', hwdpLength: '400', dpLength2: '1000', dpLength3: '200' },
+  unitLabel: 'm'
+});
+assert.strictEqual(dpMulti.dpLength, 4000);
+assert.strictEqual(dpMulti.display, '4000.0', 'Sums all DC, HWDP & extra DP tiers');
+
+// Floating point precision (no 5199.999999999 noise)
+const dpFloat = WellControlEngine.computeAutoDpLength({
+  holeMD: '6000.3',
+  components: { dcLength: '400.1', hwdpLength: '400.2' },
+  unitLabel: 'm'
+});
+assert.strictEqual(dpFloat.dpLength, 5200);
+assert.strictEqual(dpFloat.display, '5200.0');
+
+// Exact fill (DP 1 = 0.0 allowed)
+const dpZero = WellControlEngine.computeAutoDpLength({
+  holeMD: '1000',
+  components: { dcLength: '600', hwdpLength: '400' },
+  unitLabel: 'm'
+});
+assert.strictEqual(dpZero.valid, true);
+assert.strictEqual(dpZero.dpLength, 0);
+assert.strictEqual(dpZero.display, '0.0', 'DP 1 = 0.0 valid when components fill Hole MD');
+
+// Missing / 0 Hole MD shows '-'
+const dpMissing = WellControlEngine.computeAutoDpLength({
+  holeMD: '',
+  components: { dcLength: '400', hwdpLength: '400' },
+  unitLabel: 'm'
+});
+assert.strictEqual(dpMissing.display, '-');
+assert.strictEqual(dpMissing.dpLength, '');
+
+// Lowered Hole MD below existing components -> invalid, '-', excess message
+const dpExceeds = WellControlEngine.computeAutoDpLength({
+  holeMD: '800',
+  components: { dcLength: '500', hwdpLength: '400' },
+  unitLabel: 'm'
+});
+assert.strictEqual(dpExceeds.valid, false);
+assert.strictEqual(dpExceeds.exceedsHoleMD, true);
+assert.strictEqual(dpExceeds.excess, 100);
+assert.strictEqual(dpExceeds.display, '-', 'Exceeding components render "-" instead of negative');
+assert.strictEqual(dpExceeds.message, 'String components exceed Hole MD by 100 m');
+
+// Component input guard: DC 5800 with Hole MD 6000 & HWDP 400 rejected with Max: 5600 m
+const gExceed = WellControlEngine.guardStringComponentInput({
+  field: 'dcLength',
+  candidateRaw: '5800',
+  prevValidRaw: '400',
+  holeMD: '6000',
+  components: { dcLength: '5800', hwdpLength: '400' },
+  unitLabel: 'm'
+});
+assert.strictEqual(gExceed.accepted, false);
+assert.strictEqual(gExceed.value, '400');
+assert.strictEqual(gExceed.maxAllowed, 5600);
+assert.ok(gExceed.message.includes('Max: 5600 m'), 'Shows exact max allowed: ' + gExceed.message);
+
+// Reject negative/non-numeric/double decimal on string component
+for (const badComp of ['-100', '200a', '12.3.4']) {
+  const gBad = WellControlEngine.guardStringComponentInput({
+    field: 'dcLength',
+    candidateRaw: badComp,
+    prevValidRaw: '400',
+    holeMD: '6000',
+    components: { dcLength: badComp, hwdpLength: '400' },
+    unitLabel: 'm'
+  });
+  assert.strictEqual(gBad.accepted, false);
+  assert.strictEqual(gBad.value, '400');
+}
+
+// Allowing decreasing a component when existing state already exceeded lowered Hole MD
+const gShrink = WellControlEngine.guardStringComponentInput({
+  field: 'dcLength',
+  candidateRaw: '200',
+  prevValidRaw: '500',
+  holeMD: '800',
+  components: { dcLength: '200', hwdpLength: '900' },
+  unitLabel: 'm'
+});
+assert.strictEqual(gShrink.accepted, true, 'Allows shrinking excessive component field cleanly');
+
+console.log('PASSED: Shared auto DP 1 calculation & string component guards verified!\n');
+
 console.log('====================================================');
 console.log('   ALL WELL CONTROL REGRESSION TESTS PASSED!        ');
 console.log('====================================================');

@@ -232,26 +232,31 @@ let state = {
   })(),
 
   // Design and Calculation inputs
-  calcInputs: safeJSONParse(localStorage.getItem('calcInputs'), {
-    wellType: 'vertical', // vertical, horizontal
-    holeMD: '',
-    holeTVD: '',
-    shoeMD: '',
-    shoeTVD: '',
-    dcLength: '',
-    dcLength2: '',
-    dcLength3: '',
-    hwdpLength: '',
-    dpLength: '',
-    dpLength2: '',
-    dpLength3: '',
-    dpLengthOverride: false,
+  calcInputs: (() => {
+    const loaded = safeJSONParse(localStorage.getItem('calcInputs'), {
+      wellType: 'vertical', // vertical, horizontal
+      holeMD: '',
+      holeTVD: '',
+      shoeMD: '',
+      shoeTVD: '',
+      dcLength: '',
+      dcLength2: '',
+      dcLength3: '',
+      hwdpLength: '',
+      dpLength: '',
+      dpLength2: '',
+      dpLength3: '',
 
-    // Subsea inputs
-    riserLength: '',
-    bopStatus: 'open', // open, closed
-    chokeLength: ''
-  }),
+      // Subsea inputs
+      riserLength: '',
+      bopStatus: 'open', // open, closed
+      chokeLength: ''
+    });
+    if (loaded && typeof loaded === 'object') {
+      delete loaded.dpLengthOverride;
+    }
+    return loaded;
+  })(),
 
   searchQuery: '',
   selectedGuideId: null,
@@ -602,6 +607,8 @@ const saveCalculationToHistory = (type, resultsData, warningsList) => {
     delete storedInputs.conductorAnnular;
   }
   delete storedInputs.marineElevationError;
+  delete storedInputs.dpLength;
+  delete storedInputs.dpLengthOverride;
   if (state.flowType !== 'subsea' || (state.hasRiser !== false && state.sectionType !== 'riserless')) {
     delete storedInputs.marineAirGap;
     delete storedInputs.marineWaterDepth;
@@ -892,6 +899,11 @@ window.loadHistoryItem = (id) => {
     localStorage.setItem('subseaSectionType', state.sectionType);
   }
   state.calcInputs = JSON.parse(JSON.stringify(item.inputs));
+  delete state.calcInputs.dpLengthOverride;
+  delete state.calcInputs.dpLength;
+  if (state.calcInputs.wellType === 'vertical' && state.calcInputs.holeTVD !== undefined) {
+    state.calcInputs.holeMD = state.calcInputs.holeTVD;
+  }
 
   localStorage.setItem('calcInputs', JSON.stringify(state.calcInputs));
 
@@ -1489,9 +1501,9 @@ window.refreshCurrentScreenOnLanguageChange = function() {
         const dclen2 = readInput('dc-len-calc-2'); if (dclen2 !== null) state.calcInputs.dcLength2 = dclen2;
         const dclen3 = readInput('dc-len-calc-3'); if (dclen3 !== null) state.calcInputs.dcLength3 = dclen3;
         const hwdplen = readInput('hwdp-len-calc'); if (hwdplen !== null) state.calcInputs.hwdpLength = hwdplen;
-        const dplen = readInput('dp-len-calc'); if (dplen !== null) state.calcInputs.dpLength = dplen;
         const dplen2 = readInput('dp-len-calc-2'); if (dplen2 !== null) state.calcInputs.dpLength2 = dplen2;
         const dplen3 = readInput('dp-len-calc-3'); if (dplen3 !== null) state.calcInputs.dpLength3 = dplen3;
+        delete state.calcInputs.dpLengthOverride;
         const spmVal = readInput('calc-spm-input'); if (spmVal !== null) state.calcInputs.spm = spmVal;
         const rkbElev = readInput('rkb-elevation-calc'); if (rkbElev !== null) state.calcInputs.rkbGroundElevation = rkbElev;
         const airGapVal = readInput('air-gap-calc'); if (airGapVal !== null) state.calcInputs.airGap = airGapVal;
@@ -2451,18 +2463,31 @@ const initApp = () => {
       // Convert stack calcInputs depth scale if changed between bbl/ft (ft) and other (m)
       if (state.calcInputs) {
         if (oldCapUnit !== 'bbl/ft' && newCapUnit === 'bbl/ft') {
-          ['holeMD', 'holeTVD', 'shoeMD', 'shoeTVD', 'dcLength', 'dcLength2', 'dcLength3', 'hwdpLength', 'dpLength', 'dpLength2', 'dpLength3', 'riserLength', 'chokeLength'].forEach(k => {
+          ['holeMD', 'holeTVD', 'shoeMD', 'shoeTVD', 'dcLength', 'dcLength2', 'dcLength3', 'hwdpLength', 'dpLength2', 'dpLength3', 'riserLength', 'chokeLength'].forEach(k => {
             if (state.calcInputs[k] && !isNaN(parseFloat(state.calcInputs[k]))) {
               state.calcInputs[k] = (parseFloat(state.calcInputs[k]) * 3.28084).toFixed(1);
             }
           });
         } else if (oldCapUnit === 'bbl/ft' && newCapUnit !== 'bbl/ft') {
-          ['holeMD', 'holeTVD', 'shoeMD', 'shoeTVD', 'dcLength', 'dcLength2', 'dcLength3', 'hwdpLength', 'dpLength', 'dpLength2', 'dpLength3', 'riserLength', 'chokeLength'].forEach(k => {
+          ['holeMD', 'holeTVD', 'shoeMD', 'shoeTVD', 'dcLength', 'dcLength2', 'dcLength3', 'hwdpLength', 'dpLength2', 'dpLength3', 'riserLength', 'chokeLength'].forEach(k => {
             if (state.calcInputs[k] && !isNaN(parseFloat(state.calcInputs[k]))) {
               state.calcInputs[k] = (parseFloat(state.calcInputs[k]) / 3.28084).toFixed(1);
             }
           });
         }
+        delete state.calcInputs.dpLengthOverride;
+        const dpRe = WellControlEngine.computeAutoDpLength({
+          holeMD: state.calcInputs.holeMD,
+          components: {
+            dcLength: state.calcInputs.dcLength,
+            dcLength2: state.calcInputs.dcLength2,
+            dcLength3: state.calcInputs.dcLength3,
+            hwdpLength: state.calcInputs.hwdpLength,
+            dpLength2: state.calcInputs.dpLength2,
+            dpLength3: state.calcInputs.dpLength3
+          }
+        });
+        state.calcInputs.dpLength = dpRe.dpLength;
       }
 
       // Refresh active screen if relevant
@@ -4850,7 +4875,6 @@ function renderReferenceValues() {
         state.calcInputs.dcLength2 = (state.calcInputs.dcLength2 * 3.28084).toFixed(1);
         state.calcInputs.dcLength3 = (state.calcInputs.dcLength3 * 3.28084).toFixed(1);
         state.calcInputs.hwdpLength = (state.calcInputs.hwdpLength * 3.28084).toFixed(1);
-        state.calcInputs.dpLength = (state.calcInputs.dpLength * 3.28084).toFixed(1);
         state.calcInputs.dpLength2 = (state.calcInputs.dpLength2 * 3.28084).toFixed(1);
         state.calcInputs.dpLength3 = (state.calcInputs.dpLength3 * 3.28084).toFixed(1);
         state.calcInputs.riserLength = (state.calcInputs.riserLength * 3.28084).toFixed(1);
@@ -4868,7 +4892,6 @@ function renderReferenceValues() {
         state.calcInputs.dcLength2 = (state.calcInputs.dcLength2 / 3.28084).toFixed(1);
         state.calcInputs.dcLength3 = (state.calcInputs.dcLength3 / 3.28084).toFixed(1);
         state.calcInputs.hwdpLength = (state.calcInputs.hwdpLength / 3.28084).toFixed(1);
-        state.calcInputs.dpLength = (state.calcInputs.dpLength / 3.28084).toFixed(1);
         state.calcInputs.dpLength2 = (state.calcInputs.dpLength2 / 3.28084).toFixed(1);
         state.calcInputs.dpLength3 = (state.calcInputs.dpLength3 / 3.28084).toFixed(1);
         state.calcInputs.riserLength = (state.calcInputs.riserLength / 3.28084).toFixed(1);
@@ -4877,6 +4900,19 @@ function renderReferenceValues() {
         state.calcInputs.marineWaterDepth = scaleDepthField(state.calcInputs.marineWaterDepth, 1 / 3.28084);
         state.calcInputs.marineSeabedDepth = scaleDepthField(state.calcInputs.marineSeabedDepth, 1 / 3.28084);
       }
+      delete state.calcInputs.dpLengthOverride;
+      const dpReBtn = WellControlEngine.computeAutoDpLength({
+        holeMD: state.calcInputs.holeMD,
+        components: {
+          dcLength: state.calcInputs.dcLength,
+          dcLength2: state.calcInputs.dcLength2,
+          dcLength3: state.calcInputs.dcLength3,
+          hwdpLength: state.calcInputs.hwdpLength,
+          dpLength2: state.calcInputs.dpLength2,
+          dpLength3: state.calcInputs.dpLength3
+        }
+      });
+      state.calcInputs.dpLength = dpReBtn.dpLength;
 
       showToast(`Global unit system switched to: ${newUnit}`);
       renderReferenceValues();
@@ -5496,69 +5532,112 @@ function renderCalculations() {
 
   const editIcon = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--text-secondary)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="position:absolute; right:10px; top:50%; transform:translateY(-50%); pointer-events:none;"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>`;
 
+  // Clear inactive optional drillstring tier values so hidden inputs never affect string sums or calculations
+  if (parseInt(state.drillstring.dcType) < 2) state.calcInputs.dcLength2 = '';
+  if (parseInt(state.drillstring.dcType) < 3) state.calcInputs.dcLength3 = '';
+  if (parseInt(state.drillstring.dpType) < 2) state.calcInputs.dpLength2 = '';
+  if (parseInt(state.drillstring.dpType) < 3) state.calcInputs.dpLength3 = '';
+  delete state.calcInputs.dpLengthOverride;
+
+  const initHoleMdVal = state.calcInputs.wellType === 'vertical'
+    ? (state.calcInputs.holeTVD !== undefined && state.calcInputs.holeTVD !== null ? state.calcInputs.holeTVD : '')
+    : (state.calcInputs.holeMD !== undefined && state.calcInputs.holeMD !== null ? state.calcInputs.holeMD : '');
+
+  const initDpComputed = WellControlEngine.computeAutoDpLength({
+    holeMD: initHoleMdVal,
+    components: {
+      dcLength: state.calcInputs.dcLength,
+      dcLength2: state.calcInputs.dcLength2,
+      dcLength3: state.calcInputs.dcLength3,
+      hwdpLength: state.calcInputs.hwdpLength,
+      dpLength2: state.calcInputs.dpLength2,
+      dpLength3: state.calcInputs.dpLength3
+    },
+    unitLabel: dUnit
+  });
+  state.calcInputs.dpLength = initDpComputed.dpLength;
+
   // Generate dynamic tubular inputs HTML
   let dcInputsHtml = `
-    <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:15px;">
-      <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.dcSize}" DC 1 Length (${dUnit})</label>
-      <div style="position:relative; width:140px; display:inline-block;">
-        <input type="number" step="any" class="form-input" id="dc-len-calc" value="${state.calcInputs.dcLength || defaultDC}" style="width:100%; margin-bottom:0; padding-right:25px;">
-        ${editIcon}
+    <div style="margin-bottom:12px;">
+      <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; gap:15px; margin-bottom:0;">
+        <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.dcSize}" DC 1 Length (${dUnit})</label>
+        <div style="position:relative; width:140px; display:inline-block;">
+          <input type="text" inputmode="decimal" autocomplete="off" class="form-input" id="dc-len-calc" value="${state.calcInputs.dcLength !== undefined && state.calcInputs.dcLength !== null && state.calcInputs.dcLength !== '' ? state.calcInputs.dcLength : defaultDC}" style="width:100%; margin-bottom:0; padding-right:25px;">
+          ${editIcon}
+        </div>
       </div>
+      <div id="dc-len-calc-hint" class="wc-depth-hint wc-comp-hint"></div>
     </div>
   `;
   if (parseInt(state.drillstring.dcType) >= 2) {
     dcInputsHtml += `
-      <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:15px;">
-        <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.dcSize2}" DC 2 Length (${dUnit})</label>
-        <div style="position:relative; width:140px; display:inline-block;">
-          <input type="number" step="any" class="form-input" id="dc-len-calc-2" value="${state.calcInputs.dcLength2 || ''}" style="width:100%; margin-bottom:0; padding-right:25px;">
-          ${editIcon}
+      <div style="margin-bottom:12px;">
+        <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; gap:15px; margin-bottom:0;">
+          <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.dcSize2}" DC 2 Length (${dUnit})</label>
+          <div style="position:relative; width:140px; display:inline-block;">
+            <input type="text" inputmode="decimal" autocomplete="off" class="form-input" id="dc-len-calc-2" value="${state.calcInputs.dcLength2 || ''}" style="width:100%; margin-bottom:0; padding-right:25px;">
+            ${editIcon}
+          </div>
         </div>
+        <div id="dc-len-calc-2-hint" class="wc-depth-hint wc-comp-hint"></div>
       </div>
     `;
   }
   if (parseInt(state.drillstring.dcType) === 3) {
     dcInputsHtml += `
-      <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:15px;">
-        <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.dcSize3}" DC 3 Length (${dUnit})</label>
-        <div style="position:relative; width:140px; display:inline-block;">
-          <input type="number" step="any" class="form-input" id="dc-len-calc-3" value="${state.calcInputs.dcLength3 || ''}" style="width:100%; margin-bottom:0; padding-right:25px;">
-          ${editIcon}
+      <div style="margin-bottom:12px;">
+        <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; gap:15px; margin-bottom:0;">
+          <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.dcSize3}" DC 3 Length (${dUnit})</label>
+          <div style="position:relative; width:140px; display:inline-block;">
+            <input type="text" inputmode="decimal" autocomplete="off" class="form-input" id="dc-len-calc-3" value="${state.calcInputs.dcLength3 || ''}" style="width:100%; margin-bottom:0; padding-right:25px;">
+            ${editIcon}
+          </div>
         </div>
+        <div id="dc-len-calc-3-hint" class="wc-depth-hint wc-comp-hint"></div>
       </div>
     `;
   }
 
   let hwdpInputsHtml = `
-    <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:15px;">
-      <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.hwdpSize}" HWDP Length (${dUnit})</label>
-      <div style="position:relative; width:140px; display:inline-block;">
-        <input type="number" step="any" class="form-input" id="hwdp-len-calc" value="${state.calcInputs.hwdpLength || defaultHWDP}" style="width:100%; margin-bottom:0; padding-right:25px;">
-        ${editIcon}
+    <div style="margin-bottom:12px;">
+      <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; gap:15px; margin-bottom:0;">
+        <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.hwdpSize}" HWDP Length (${dUnit})</label>
+        <div style="position:relative; width:140px; display:inline-block;">
+          <input type="text" inputmode="decimal" autocomplete="off" class="form-input" id="hwdp-len-calc" value="${state.calcInputs.hwdpLength !== undefined && state.calcInputs.hwdpLength !== null && state.calcInputs.hwdpLength !== '' ? state.calcInputs.hwdpLength : defaultHWDP}" style="width:100%; margin-bottom:0; padding-right:25px;">
+          ${editIcon}
+        </div>
       </div>
+      <div id="hwdp-len-calc-hint" class="wc-depth-hint wc-comp-hint"></div>
     </div>
   `;
 
   let dpInputsHtml = '';
   if (parseInt(state.drillstring.dpType) === 3) {
     dpInputsHtml += `
-      <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:15px;">
-        <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.dpSize3}" DP 3 Length (${dUnit})</label>
-        <div style="position:relative; width:140px; display:inline-block;">
-          <input type="number" step="any" class="form-input" id="dp-len-calc-3" value="${state.calcInputs.dpLength3 || ''}" style="width:100%; margin-bottom:0; padding-right:25px;">
-          ${editIcon}
+      <div style="margin-bottom:12px;">
+        <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; gap:15px; margin-bottom:0;">
+          <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.dpSize3}" DP 3 Length (${dUnit})</label>
+          <div style="position:relative; width:140px; display:inline-block;">
+            <input type="text" inputmode="decimal" autocomplete="off" class="form-input" id="dp-len-calc-3" value="${state.calcInputs.dpLength3 || ''}" style="width:100%; margin-bottom:0; padding-right:25px;">
+            ${editIcon}
+          </div>
         </div>
+        <div id="dp-len-calc-3-hint" class="wc-depth-hint wc-comp-hint"></div>
       </div>
     `;
   }
   if (parseInt(state.drillstring.dpType) >= 2) {
     dpInputsHtml += `
-      <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:15px;">
-        <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.dpSize2}" DP 2 Length (${dUnit})</label>
-        <div style="position:relative; width:140px; display:inline-block;">
-          <input type="number" step="any" class="form-input" id="dp-len-calc-2" value="${state.calcInputs.dpLength2 || ''}" style="width:100%; margin-bottom:0; padding-right:25px;">
-          ${editIcon}
+      <div style="margin-bottom:12px;">
+        <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; gap:15px; margin-bottom:0;">
+          <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.dpSize2}" DP 2 Length (${dUnit})</label>
+          <div style="position:relative; width:140px; display:inline-block;">
+            <input type="text" inputmode="decimal" autocomplete="off" class="form-input" id="dp-len-calc-2" value="${state.calcInputs.dpLength2 || ''}" style="width:100%; margin-bottom:0; padding-right:25px;">
+            ${editIcon}
+          </div>
         </div>
+        <div id="dp-len-calc-2-hint" class="wc-depth-hint wc-comp-hint"></div>
       </div>
     `;
   }
@@ -5567,15 +5646,13 @@ function renderCalculations() {
       <div style="display:flex; justify-content:space-between; align-items:center; gap:15px;">
         <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${state.drillstring.dpSize}" DP 1 Length (${dUnit})</label>
         <div style="position:relative; width:140px; display:inline-block;">
-          <input type="number" step="any" class="form-input" id="dp-len-calc" value="${state.calcInputs.dpLength}" ${state.calcInputs.dpLengthOverride ? 'style="width:100%; margin-bottom:0; padding-right:25px;"' : 'style="background-color:var(--input-disabled-bg); width:100%; margin-bottom:0;"'}>
-          ${state.calcInputs.dpLengthOverride ? editIcon : ''}
+          <input type="text" readonly disabled tabindex="-1" aria-readonly="true" class="form-input wc-dp-readonly" id="dp-len-calc" value="${initDpComputed.display}">
         </div>
       </div>
-      <div style="display:flex; justify-content:flex-end; margin-top:2px;">
-        ${state.calcInputs.dpLengthOverride ? `
-          <button id="reset-dp-auto" style="border:none; background:none; font-size:0.75rem; color:var(--accent-color); font-weight:600; cursor:pointer; padding:0;">${t('Reset to Auto', 'Reset to Auto')}</button>
-        ` : `<span style="font-size:0.7rem; color:var(--text-secondary); font-style:italic">${t('Auto-calculated (Tap field to override)', 'Auto-calculated (Tap field to override)')}</span>`}
+      <div style="display:flex; justify-content:flex-end; margin-top:3px;">
+        <span class="wc-dp-helper">${t('Auto-calculated: Hole MD - (DC + HWDP + other string lengths)', 'Auto-calculated: Hole MD - (DC + HWDP + other string lengths)')}</span>
       </div>
+      <div id="dp-sum-error" class="wc-depth-hint is-error" style="display:${initDpComputed.exceedsHoleMD ? 'block' : 'none'}; text-align:right;">${initDpComputed.exceedsHoleMD ? t(initDpComputed.message, initDpComputed.message) : ''}</div>
     </div>
   `;
 
@@ -5932,60 +6009,126 @@ function renderCalculations() {
   const hwdpEl = container.querySelector('#' + 'hwdp-len-calc');
   const dpEl = container.querySelector('#' + 'dp-len-calc');
 
+  const dcEl2 = container.querySelector('#' + 'dc-len-calc-2');
+  const dcEl3 = container.querySelector('#' + 'dc-len-calc-3');
+  const dpEl2 = container.querySelector('#' + 'dp-len-calc-2');
+  const dpEl3 = container.querySelector('#' + 'dp-len-calc-3');
+  const dpSumErrEl = container.querySelector('#dp-sum-error');
+
+  const stringCompEls = {
+    dcLength: dcEl,
+    dcLength2: dcEl2,
+    dcLength3: dcEl3,
+    hwdpLength: hwdpEl,
+    dpLength2: dpEl2,
+    dpLength3: dpEl3
+  };
+  const stringCompHintEls = {
+    dcLength: container.querySelector('#dc-len-calc-hint'),
+    dcLength2: container.querySelector('#dc-len-calc-2-hint'),
+    dcLength3: container.querySelector('#dc-len-calc-3-hint'),
+    hwdpLength: container.querySelector('#hwdp-len-calc-hint'),
+    dpLength2: container.querySelector('#dp-len-calc-2-hint'),
+    dpLength3: container.querySelector('#dp-len-calc-3-hint')
+  };
+  const compLastValid = {};
+  const compPreSel = {};
+  const compFlashTimers = {};
+  const compFlashActive = {};
+  Object.entries(stringCompEls).forEach(([k, el]) => {
+    compLastValid[k] = el ? String(el.value ?? '') : '';
+  });
+
+  const getActiveStringComponents = () => {
+    const out = {};
+    Object.entries(stringCompEls).forEach(([k, el]) => {
+      if (el) out[k] = el.value;
+    });
+    return out;
+  };
+
   const updateDPLength = () => {
-    if (!state.calcInputs.dpLengthOverride) {
-      if (!holeMEl.value || holeMEl.value.trim() === '') {
-        state.calcInputs.dpLength = '';
-        if (dpEl) dpEl.value = '';
-        return;
+    const hMdRaw = holeMEl ? holeMEl.value : '';
+    const res = WellControlEngine.computeAutoDpLength({
+      holeMD: hMdRaw,
+      components: getActiveStringComponents(),
+      unitLabel: dUnit
+    });
+    delete state.calcInputs.dpLengthOverride;
+    state.calcInputs.dpLength = res.dpLength;
+    if (dpEl) {
+      dpEl.value = res.display;
+      if (res.exceedsHoleMD) {
+        dpEl.classList.add('wc-input-invalid');
+      } else {
+        dpEl.classList.remove('wc-input-invalid');
       }
-      const parseVal = (el) => el ? (parseFloat(String(el.value).replace(',', '.')) || 0) : 0;
-      const hMD = parseVal(holeMEl);
-      const dcL = parseVal(dcEl);
-      const dcL2 = parseVal(container.querySelector('#' + 'dc-len-calc-2'));
-      const dcL3 = parseVal(container.querySelector('#' + 'dc-len-calc-3'));
-
-      const hwL = parseVal(hwdpEl);
-
-      const dpL2 = parseVal(container.querySelector('#' + 'dp-len-calc-2'));
-      const dpL3 = parseVal(container.querySelector('#' + 'dp-len-calc-3'));
-
-      const dpL = Math.max(0, hMD - dcL - dcL2 - dcL3 - hwL - dpL2 - dpL3);
-      state.calcInputs.dpLength = dpL;
-      if (dpEl) dpEl.value = dpL.toFixed(1);
     }
+    if (dpSumErrEl) {
+      if (res.exceedsHoleMD && res.message) {
+        dpSumErrEl.textContent = t(res.message, res.message);
+        dpSumErrEl.style.display = 'block';
+      } else {
+        dpSumErrEl.textContent = '';
+        dpSumErrEl.style.display = 'none';
+      }
+    }
+    Object.entries(stringCompEls).forEach(([k, el]) => {
+      if (!el) return;
+      const n = WellControlEngine.parseCleanDepthNum(el.value);
+      if (res.exceedsHoleMD && Number.isFinite(n) && n > 0) {
+        el.classList.add('wc-input-invalid');
+      } else if (!compFlashActive[k]) {
+        el.classList.remove('wc-input-invalid');
+      }
+    });
+    return res;
   };
 
   const syncStateFromInputs = () => {
-    const getVal = (el) => el && el.value !== '' ? (parseFloat(String(el.value).replace(',', '.')) || 0) : '';
-    const getStrictDepthVal = (el) => {
+    const getVal = (el) => {
+      if (!el || el.value === '' || (el.validity && el.validity.badInput)) return '';
+      const n = parseFloat(String(el.value).replace(',', '.'));
+      return isNaN(n) ? '' : n;
+    };
+    const getStrictCompVal = (el) => {
       if (!el || String(el.value).trim() === '') return '';
       const raw = String(el.value).trim();
       const parsed = WellControlEngine.parseCleanDepthNum(raw);
       return Number.isFinite(parsed) ? parsed : raw;
     };
+    const getStrictDepthVal = (el) => getStrictCompVal(el);
 
     state.calcInputs.holeMD = getStrictDepthVal(holeMEl);
     state.calcInputs.holeTVD = holeTEl ? getStrictDepthVal(holeTEl) : state.calcInputs.holeMD;
     state.calcInputs.shoeMD = getStrictDepthVal(shoeMEl);
     state.calcInputs.shoeTVD = shoeTEl ? getStrictDepthVal(shoeTEl) : state.calcInputs.shoeMD;
 
-    state.calcInputs.dcLength = getVal(dcEl);
-    state.calcInputs.dcLength2 = getVal(container.querySelector('#' + 'dc-len-calc-2'));
-    state.calcInputs.dcLength3 = getVal(container.querySelector('#' + 'dc-len-calc-3'));
+    state.calcInputs.dcLength = getStrictCompVal(dcEl);
+    state.calcInputs.dcLength2 = getStrictCompVal(dcEl2);
+    state.calcInputs.dcLength3 = getStrictCompVal(dcEl3);
 
-    state.calcInputs.hwdpLength = getVal(hwdpEl);
+    state.calcInputs.hwdpLength = getStrictCompVal(hwdpEl);
 
-    state.calcInputs.dpLength = getVal(dpEl);
-    state.calcInputs.dpLength2 = getVal(container.querySelector('#' + 'dp-len-calc-2'));
-    state.calcInputs.dpLength3 = getVal(container.querySelector('#' + 'dp-len-calc-3'));
+    state.calcInputs.dpLength2 = getStrictCompVal(dpEl2);
+    state.calcInputs.dpLength3 = getStrictCompVal(dpEl3);
+
+    const dpRes = WellControlEngine.computeAutoDpLength({
+      holeMD: state.calcInputs.holeMD,
+      components: {
+        dcLength: state.calcInputs.dcLength,
+        dcLength2: state.calcInputs.dcLength2,
+        dcLength3: state.calcInputs.dcLength3,
+        hwdpLength: state.calcInputs.hwdpLength,
+        dpLength2: state.calcInputs.dpLength2,
+        dpLength3: state.calcInputs.dpLength3
+      },
+      unitLabel: dUnit
+    });
+    delete state.calcInputs.dpLengthOverride;
+    state.calcInputs.dpLength = dpRes.dpLength;
 
     if (state.flowType === 'subsea') {
-      const getVal = (el) => {
-        if (!el || el.value === '' || (el.validity && el.validity.badInput)) return '';
-        const n = parseFloat(String(el.value).replace(',', '.'));
-        return isNaN(n) ? '' : n;
-      };
       if (isRiserlessSubsea) {
         const agEl = container.querySelector('#marine-air-gap');
         const wdEl = container.querySelector('#marine-water-depth');
@@ -6275,9 +6418,10 @@ function renderCalculations() {
     el.addEventListener('change', () => handleDepthInputEvent(fieldKey));
   });
 
-  // Initial depth validation check on render (catches invalid restored history or saved state immediately)
+  // Initial depth & string sum validation check on render (catches invalid restored history or saved state immediately)
   const initialDepthCheck = updateDepthValidationUI();
-  if (!initialDepthCheck.valid) {
+  const initialDpCheck = updateDPLength();
+  if (!initialDepthCheck.valid || !initialDpCheck.valid) {
     const wasRun = !!state.calcInputs.hasRun;
     state.calcInputs.hasRun = false;
     localStorage.setItem('calcInputs', JSON.stringify(state.calcInputs));
@@ -6285,76 +6429,95 @@ function renderCalculations() {
     resultsContainer.innerHTML = '';
     const ksEl = container.querySelector('#kill-sheet-btn-card');
     if (ksEl) ksEl.style.display = 'none';
-    if (wasRun && initialDepthCheck.errors[0]) {
-      showToast(t(initialDepthCheck.errors[0].message, initialDepthCheck.errors[0].message));
+    if (wasRun) {
+      const msg = (!initialDepthCheck.valid && initialDepthCheck.errors[0]) ? initialDepthCheck.errors[0].message : initialDpCheck.message;
+      if (msg) showToast(t(msg, msg));
     }
   }
 
-  dcEl.addEventListener('input', () => {
+  // Keep DP 1 completely non-focusable
+  if (dpEl) {
+    dpEl.addEventListener('focus', () => dpEl.blur());
+  }
+
+  const flashCompRejection = (compKey, message) => {
+    const el = stringCompEls[compKey];
+    const hEl = stringCompHintEls[compKey];
+    if (compFlashTimers[compKey]) clearTimeout(compFlashTimers[compKey]);
+    compFlashActive[compKey] = true;
+    if (el) el.classList.add('wc-input-error-flash');
+    if (hEl) {
+      hEl.textContent = t(message, message);
+      hEl.classList.add('is-error');
+    }
+    compFlashTimers[compKey] = setTimeout(() => {
+      compFlashActive[compKey] = false;
+      if (el) el.classList.remove('wc-input-error-flash');
+      if (hEl) {
+        hEl.textContent = '';
+        hEl.classList.remove('is-error');
+      }
+      updateDPLength();
+    }, 1500);
+  };
+
+  const handleStringComponentInput = (compKey) => {
+    const el = stringCompEls[compKey];
+    if (!el) return;
+
+    const guard = WellControlEngine.guardStringComponentInput({
+      field: compKey,
+      candidateRaw: el.value,
+      prevValidRaw: compLastValid[compKey],
+      holeMD: holeMEl ? holeMEl.value : '',
+      components: getActiveStringComponents(),
+      unitLabel: dUnit
+    });
+
+    if (!guard.accepted) {
+      el.value = guard.value;
+      const sel = compPreSel[compKey];
+      if (sel && typeof el.setSelectionRange === 'function') {
+        try {
+          const maxLen = el.value.length;
+          el.setSelectionRange(Math.min(sel.start ?? maxLen, maxLen), Math.min(sel.end ?? maxLen, maxLen));
+        } catch (_) {}
+      }
+      flashCompRejection(compKey, guard.message);
+      return;
+    }
+
+    if (compFlashActive[compKey]) {
+      if (compFlashTimers[compKey]) clearTimeout(compFlashTimers[compKey]);
+      compFlashActive[compKey] = false;
+      el.classList.remove('wc-input-error-flash');
+      const hEl = stringCompHintEls[compKey];
+      if (hEl) {
+        hEl.textContent = '';
+        hEl.classList.remove('is-error');
+      }
+    }
+
+    compLastValid[compKey] = guard.value;
     updateDPLength();
     syncStateFromInputs();
     runCalculationsEngine();
-  });
+  };
 
-  const dcEl2 = container.querySelector('#' + 'dc-len-calc-2');
-  if (dcEl2) {
-    dcEl2.addEventListener('input', () => {
-      updateDPLength();
-      syncStateFromInputs();
-      runCalculationsEngine();
-    });
-  }
-
-  const dcEl3 = container.querySelector('#' + 'dc-len-calc-3');
-  if (dcEl3) {
-    dcEl3.addEventListener('input', () => {
-      updateDPLength();
-      syncStateFromInputs();
-      runCalculationsEngine();
-    });
-  }
-
-  hwdpEl.addEventListener('input', () => {
-    updateDPLength();
-    syncStateFromInputs();
-    runCalculationsEngine();
-  });
-
-  dpEl.addEventListener('input', () => {
-    state.calcInputs.dpLengthOverride = true;
-    syncStateFromInputs();
-    runCalculationsEngine();
-  });
-
-  const dpEl2 = container.querySelector('#' + 'dp-len-calc-2');
-  if (dpEl2) {
-    dpEl2.addEventListener('input', () => {
-      updateDPLength();
-      syncStateFromInputs();
-      runCalculationsEngine();
-    });
-  }
-
-  const dpEl3 = container.querySelector('#' + 'dp-len-calc-3');
-  if (dpEl3) {
-    dpEl3.addEventListener('input', () => {
-      updateDPLength();
-      syncStateFromInputs();
-      runCalculationsEngine();
-    });
-  }
-
-  // Reset auto listener
-  const resetBtn = container.querySelector('#' + 'reset-dp-auto');
-  if (resetBtn) {
-    resetBtn.onclick = () => {
-      state.calcInputs.dpLengthOverride = false;
-      updateDPLength();
-      syncStateFromInputs();
-      renderCalculations();
-      runCalculationsEngine();
+  Object.entries(stringCompEls).forEach(([compKey, el]) => {
+    if (!el) return;
+    const captureCompSel = () => {
+      try {
+        compPreSel[compKey] = { start: el.selectionStart, end: el.selectionEnd };
+      } catch (_) {}
     };
-  }
+    el.addEventListener('focus', captureCompSel);
+    el.addEventListener('mouseup', captureCompSel);
+    el.addEventListener('keyup', captureCompSel);
+    el.addEventListener('beforeinput', captureCompSel);
+    el.addEventListener('input', () => handleStringComponentInput(compKey));
+    el.addEventListener('change', () => handleStringComponentInput(compKey));
+  });
 
   // Mudline Readout updater for Jackup
   const updateMudlineReadout = () => {
@@ -6588,8 +6751,8 @@ function renderCalculations() {
       const inputsList = container.querySelectorAll('.form-input:not([disabled])');
 
       inputsList.forEach(input => {
-        // Skip DP1 if it is auto-calculated and not overridden
-        if (input.id === 'dp-len-calc' && !state.calcInputs.dpLengthOverride) {
+        // Skip auto-calculated DP1 and string component lengths (empty component fields count as 0)
+        if (['dp-len-calc', 'dc-len-calc', 'dc-len-calc-2', 'dc-len-calc-3', 'hwdp-len-calc', 'dp-len-calc-2', 'dp-len-calc-3'].includes(input.id)) {
           return;
         }
         // Skip optional RKB elevation
@@ -6632,6 +6795,21 @@ function renderCalculations() {
         if (ksCardErr) ksCardErr.style.display = 'none';
         const firstErr = finalDepthCheck.errors[0];
         showToast(firstErr ? t(firstErr.message, firstErr.message) : t('Verify wellbore depth entries.', 'Verify wellbore depth entries.'));
+        return;
+      }
+
+      // String components total safety net (DP 1 must never be negative)
+      const finalStringCheck = updateDPLength();
+      if (!finalStringCheck.valid) {
+        state.calcInputs.hasRun = false;
+        const rWrap = container.querySelector('#results-dashboard-wrapper');
+        if (rWrap) {
+          rWrap.style.display = 'none';
+          rWrap.innerHTML = '';
+        }
+        const ksCardErr = container.querySelector('#kill-sheet-btn-card');
+        if (ksCardErr) ksCardErr.style.display = 'none';
+        showToast(finalStringCheck.message ? t(finalStringCheck.message, finalStringCheck.message) : t('String components exceed Hole MD', 'String components exceed Hole MD'));
         return;
       }
 
@@ -6793,7 +6971,7 @@ function runCalculationsEngine() {
     inputs.bopStatus = 'open';
   }
 
-  // Final calculation safety guard: never calculate or display results if wellbore depth rules are violated
+  // Final calculation safety guard: never calculate or display results if wellbore depth rules or string component limits are violated
   const engineDepthCheck = WellControlEngine.validateWellboreDepths({
     holeTVD: inputs.holeTVD,
     holeMD: inputs.holeMD,
@@ -6805,7 +6983,23 @@ function runCalculationsEngine() {
     unitLabel: isBblFt ? 'ft' : 'm',
     requirePositive: false
   });
-  if (!engineDepthCheck.valid) {
+  const activeEngineComponents = {
+    dcLength: inputs.dcLength,
+    dcLength2: parseInt(state.drillstring.dcType) >= 2 ? inputs.dcLength2 : '',
+    dcLength3: parseInt(state.drillstring.dcType) === 3 ? inputs.dcLength3 : '',
+    hwdpLength: inputs.hwdpLength,
+    dpLength2: parseInt(state.drillstring.dpType) >= 2 ? inputs.dpLength2 : '',
+    dpLength3: parseInt(state.drillstring.dpType) === 3 ? inputs.dpLength3 : ''
+  };
+  const engineDpCheck = WellControlEngine.computeAutoDpLength({
+    holeMD: inputs.holeMD,
+    components: activeEngineComponents,
+    unitLabel: isBblFt ? 'ft' : 'm'
+  });
+  delete inputs.dpLengthOverride;
+  inputs.dpLength = engineDpCheck.dpLength;
+
+  if (!engineDepthCheck.valid || !engineDpCheck.valid) {
     inputs.hasRun = false;
     resultsWrapper.style.display = 'none';
     resultsWrapper.innerHTML = '';
@@ -6826,13 +7020,13 @@ function runCalculationsEngine() {
   const holeTVD = toMeters(inputs.holeTVD || 0);
   const shoeMD = toMeters(inputs.shoeMD || 0);
   const shoeTVD = toMeters(inputs.shoeTVD || 0);
-  const dcLength = toMeters(inputs.dcLength || 0);
-  const dcLength2 = toMeters(inputs.dcLength2 || 0);
-  const dcLength3 = toMeters(inputs.dcLength3 || 0);
-  const hwdpLength = toMeters(inputs.hwdpLength || 0);
+  const dcLength = toMeters(activeEngineComponents.dcLength || 0);
+  const dcLength2 = toMeters(activeEngineComponents.dcLength2 || 0);
+  const dcLength3 = toMeters(activeEngineComponents.dcLength3 || 0);
+  const hwdpLength = toMeters(activeEngineComponents.hwdpLength || 0);
   const dpLength = toMeters(inputs.dpLength || 0);
-  const dpLength2 = toMeters(inputs.dpLength2 || 0);
-  const dpLength3 = toMeters(inputs.dpLength3 || 0);
+  const dpLength2 = toMeters(activeEngineComponents.dpLength2 || 0);
+  const dpLength3 = toMeters(activeEngineComponents.dpLength3 || 0);
 
   // Capacities in L/m with safe fallbacks
   const curHole = state.selectedHoleSize || '26';
