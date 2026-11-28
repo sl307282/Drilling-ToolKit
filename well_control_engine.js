@@ -734,9 +734,20 @@
     let riserMarginPpg = 0;
     let bhpReductionPsi = 0;
     let subseaDisconnectWarning = '';
-    const waterDepthM = parseFloat(inputs.waterDepth) || parseFloat(inputs.riserLength) || 0;
-    const airGapM = parseFloat(inputs.airGap) || CFG.DEFAULT_AIR_GAP_M || 0;
-    const seawaterDensity = parseFloat(inputs.seawaterDensity) || CFG.DEFAULT_SEAWATER_DENSITY_PPG || 8.6;
+    const rawWd = inputs.waterDepth !== undefined ? inputs.waterDepth : inputs.waterDepth_m;
+    const parsedWd = parseFloat(rawWd);
+    const parsedRiser = parseFloat(inputs.riserLength);
+    const waterDepthM = Number.isFinite(parsedWd)
+      ? parsedWd
+      : (Number.isFinite(parsedRiser) ? parsedRiser : 0);
+
+    const rawAg = inputs.airGap !== undefined ? inputs.airGap : inputs.airGap_m;
+    const parsedAg = parseFloat(rawAg);
+    const airGapM = Number.isFinite(parsedAg) ? parsedAg : (CFG.DEFAULT_AIR_GAP_M || 0);
+
+    const rawSw = inputs.seawaterDensity !== undefined ? inputs.seawaterDensity : inputs.seawaterDensity_ppg;
+    const parsedSw = parseFloat(rawSw);
+    const seawaterDensity = Number.isFinite(parsedSw) ? parsedSw : (CFG.DEFAULT_SEAWATER_DENSITY_PPG || 8.6);
 
     const waterDepthFt = waterDepthM * M_TO_FT;
     const airGapFt = airGapM * M_TO_FT;
@@ -1656,7 +1667,7 @@
   }
 
   /**
-   * Single shared validator enforcing Rules 1-5 across all wellbore calculators
+   * Single shared validator enforcing Rules 1-6 across all wellbore calculators
    * (Surface Stack, Subsea Riserless, Subsea With Riser, Vertical & Horizontal).
    */
   function validateWellboreDepths({
@@ -1666,7 +1677,11 @@
     shoeMD,
     wellType = 'vertical',
     isRiserless = false,
+    isWithRiser = false,
     seabedDepth = '',
+    waterDepth = '',
+    airGap = '',
+    riserLength = '',
     unitLabel = 'm',
     requirePositive = false
   }) {
@@ -1684,6 +1699,13 @@
       ['shoeTVD', shoeTVD, 'Shoe TVD'],
       ['shoeMD', shoeMD, 'Shoe MD']
     ];
+    if (isWithRiser) {
+      rawCheck.push(
+        ['waterDepth', waterDepth, 'Water Depth'],
+        ['airGap', airGap, 'Air Gap'],
+        ['riserLength', riserLength, 'Riser Length']
+      );
+    }
 
     rawCheck.forEach(([key, val, label]) => {
       if (val === undefined || val === null || String(val).trim() === '') return;
@@ -1713,11 +1735,15 @@
       addErr('shoeTVD', `Shoe TVD cannot be greater than Hole TVD (${fmtCleanDepthVal(hTVD)}${u})`);
     }
 
-    // Rule 2: Shoe MD <= Hole MD
+    // Rule 2: Shoe MD <= Hole MD (strictly Shoe MD < Hole MD in With Riser mode)
     if (Number.isFinite(sMD) && (!Number.isFinite(hMD) || hMD <= 0)) {
       addErr('shoeMD', wellType === 'vertical' ? 'Enter Hole TVD first' : 'Enter Hole MD first');
-    } else if (Number.isFinite(sMD) && Number.isFinite(hMD) && hMD > 0 && sMD > hMD) {
-      addErr('shoeMD', `Shoe MD cannot be greater than Hole MD (${fmtCleanDepthVal(hMD)}${u})`);
+    } else if (Number.isFinite(sMD) && Number.isFinite(hMD) && hMD > 0) {
+      if (isWithRiser && sMD >= hMD) {
+        addErr('shoeMD', `Hole MD must be greater than Shoe MD (${fmtCleanDepthVal(sMD)}${u})`);
+      } else if (sMD > hMD) {
+        addErr('shoeMD', `Shoe MD cannot be greater than Hole MD (${fmtCleanDepthVal(hMD)}${u})`);
+      }
     }
 
     // Rule 3: MD >= TVD
@@ -1735,6 +1761,29 @@
         addErr('seabedDepth', 'Seabed depth must be greater than 0');
       } else if (Number.isFinite(sb) && sb > 0 && Number.isFinite(sMD) && sMD > 0 && sb >= sMD) {
         addErr('shoeMD', 'Shoe is above the seabed');
+      }
+    }
+
+    // Rule 6: With-Riser mode - waterDepth > 0, airGap >= 0, riserLength (BOP depth) > 0, shoeMD > riserLength, holeMD > shoeMD
+    if (isWithRiser) {
+      const wdTrim = waterDepth === undefined || waterDepth === null ? '' : String(waterDepth).trim();
+      const agTrim = airGap === undefined || airGap === null ? '' : String(airGap).trim();
+      const rlTrim = riserLength === undefined || riserLength === null ? '' : String(riserLength).trim();
+      const wd = parseCleanDepthNum(waterDepth);
+      const ag = parseCleanDepthNum(airGap);
+      const rl = parseCleanDepthNum(riserLength);
+
+      if ((wdTrim !== '' && (!Number.isFinite(wd) || wd <= 0)) || (requirePositive && (!Number.isFinite(wd) || wd <= 0))) {
+        addErr('waterDepth', 'Water Depth must be greater than 0');
+      }
+      if ((agTrim !== '' && (!Number.isFinite(ag) || ag < 0)) || (requirePositive && (!Number.isFinite(ag) || ag < 0))) {
+        addErr('airGap', 'Air Gap must be 0 or greater');
+      }
+      if ((rlTrim !== '' && (!Number.isFinite(rl) || rl <= 0)) || (requirePositive && (!Number.isFinite(rl) || rl <= 0))) {
+        addErr('riserLength', 'Riser Length (BOP depth) must be greater than 0');
+      }
+      if (Number.isFinite(rl) && rl > 0 && Number.isFinite(sMD) && sMD > 0 && sMD <= rl) {
+        addErr('shoeMD', `Shoe MD must be greater than BOP depth (${fmtCleanDepthVal(rl)}${u})`);
       }
     }
 
@@ -1895,6 +1944,141 @@
     return computeAutoDpLength({ holeMD, components, unitLabel });
   }
 
+  // =========================================================================
+  // SUBSEA WITH-RISER SINGLE SOURCE OF TRUTH (Water Depth, Air Gap, Riser)
+  // =========================================================================
+  function computeDerivedRiserLength({
+    waterDepth = '',
+    airGap = '',
+    manualRiserLength = '',
+    manualMode = false,
+    unitLabel = 'm',
+    diffThresholdM = 10
+  }) {
+    const wd = parseCleanDepthNum(waterDepth);
+    const agTrim = airGap === undefined || airGap === null ? '' : String(airGap).trim();
+    const ag = agTrim === '' ? 0 : parseCleanDepthNum(airGap);
+    const hasWd = Number.isFinite(wd) && wd > 0;
+    const hasValidAg = agTrim === '' || (Number.isFinite(ag) && ag >= 0);
+
+    let autoValue = null;
+    let autoDisplay = '';
+    if (hasWd && hasValidAg) {
+      autoValue = Math.round((wd + ag) * 1000000) / 1000000;
+      autoDisplay = fmtCleanDepthVal(autoValue);
+    }
+
+    const isManual = !!manualMode;
+    const manRaw = manualRiserLength === undefined || manualRiserLength === null ? '' : String(manualRiserLength).trim();
+    const manNum = parseCleanDepthNum(manRaw);
+    const effectiveValue = isManual
+      ? (Number.isFinite(manNum) ? manNum : null)
+      : autoValue;
+    const effectiveDisplay = isManual ? manRaw : autoDisplay;
+
+    let diffMeters = 0;
+    let differsFromAuto = false;
+    if (isManual && Number.isFinite(manNum) && autoValue !== null) {
+      const diffDisplay = Math.abs(manNum - autoValue);
+      diffMeters = unitLabel === 'ft' ? (diffDisplay / M_TO_FT) : diffDisplay;
+      if (diffMeters > diffThresholdM + 1e-6) {
+        differsFromAuto = true;
+      }
+    }
+
+    return {
+      manualMode: isManual,
+      autoValue,
+      autoDisplay,
+      effectiveValue,
+      effectiveDisplay,
+      diffMeters,
+      differsFromAuto,
+      warningMessage: differsFromAuto ? 'Riser length differs from water depth + air gap' : ''
+    };
+  }
+
+  function guardWithRiserElevationInput({ candidateRaw, prevValidRaw = '' }) {
+    const rawStr = candidateRaw === undefined || candidateRaw === null ? '' : String(candidateRaw);
+    const trimmed = rawStr.trim();
+    if (trimmed !== rawStr && rawStr !== '') {
+      if (trimmed === '' || !isValidNonNegDecimalString(trimmed)) {
+        return {
+          accepted: false,
+          value: String(prevValidRaw ?? ''),
+          message: 'Enter numbers only (no negatives or letters)'
+        };
+      }
+    }
+    if (trimmed === '' || trimmed === '.') {
+      return { accepted: true, value: trimmed, num: NaN };
+    }
+    if (!isValidNonNegDecimalString(trimmed)) {
+      return {
+        accepted: false,
+        value: String(prevValidRaw ?? ''),
+        message: 'Enter numbers only (no negatives or letters)'
+      };
+    }
+    return { accepted: true, value: trimmed, num: parseCleanDepthNum(trimmed) };
+  }
+
+  function migrateSubseaRiserInputs(inputs, { unitSystem = 'bbl/m', isSubseaWithRiser = true } = {}) {
+    if (!inputs || typeof inputs !== 'object') return inputs;
+    if (!isSubseaWithRiser) return inputs;
+
+    const isFeet = unitSystem === 'bbl/ft';
+    const scaleFromMeters = (mVal) => {
+      const scaled = isFeet ? (mVal * M_TO_FT) : mVal;
+      return Math.round(scaled * 100) / 100;
+    };
+
+    const hasOwnWd = inputs.waterDepth !== undefined && inputs.waterDepth !== null && String(inputs.waterDepth).trim() !== '';
+    const hasOwnAg = inputs.airGap !== undefined && inputs.airGap !== null && String(inputs.airGap).trim() !== '';
+
+    const legacyWd = parseFloat(inputs.waterDepth_m);
+    const legacyAg = parseFloat(inputs.airGap_m);
+    let migratedFromLegacy = false;
+
+    if (!hasOwnWd && Number.isFinite(legacyWd) && legacyWd > 0) {
+      inputs.waterDepth = scaleFromMeters(legacyWd);
+      migratedFromLegacy = true;
+    }
+    if (!hasOwnAg && Number.isFinite(legacyAg) && legacyAg >= 0 && (migratedFromLegacy || inputs.airGap_m !== undefined)) {
+      inputs.airGap = scaleFromMeters(legacyAg);
+      migratedFromLegacy = true;
+    }
+
+    const wdNum = parseCleanDepthNum(inputs.waterDepth);
+    const agStr = inputs.airGap === undefined || inputs.airGap === null ? '' : String(inputs.airGap).trim();
+    const agNum = agStr === '' ? 0 : parseCleanDepthNum(agStr);
+    const hasWd = Number.isFinite(wdNum) && wdNum > 0;
+    const autoSum = (hasWd && Number.isFinite(agNum) && agNum >= 0) ? Math.round((wdNum + agNum) * 100) / 100 : null;
+
+    const riserStr = inputs.riserLength === undefined || inputs.riserLength === null ? '' : String(inputs.riserLength).trim();
+    const riserNum = parseCleanDepthNum(riserStr);
+    const hasRiser = Number.isFinite(riserNum) && riserNum > 0;
+
+    if (inputs.riserLengthManual === undefined) {
+      if (hasRiser && autoSum !== null) {
+        inputs.riserLengthManual = Math.abs(riserNum - autoSum) > 0.05;
+      } else if (hasRiser && autoSum === null) {
+        inputs.riserLengthManual = true;
+      } else if (autoSum !== null) {
+        inputs.riserLength = autoSum;
+        inputs.riserLengthManual = false;
+      } else {
+        inputs.riserLengthManual = false;
+      }
+    } else if (!inputs.riserLengthManual && autoSum !== null) {
+      inputs.riserLength = autoSum;
+    }
+
+    delete inputs.waterDepth_m;
+    delete inputs.airGap_m;
+    return inputs;
+  }
+
   return {
     getIntersect,
     roundKmw,
@@ -1909,6 +2093,9 @@
     computeAutoDpLength,
     guardStringComponentInput,
     validateStringComponents,
+    computeDerivedRiserLength,
+    guardWithRiserElevationInput,
+    migrateSubseaRiserInputs,
     validateWellControlInputs,
     getPressureStatus,
     calculateKillSheet,

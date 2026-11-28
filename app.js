@@ -248,12 +248,26 @@ let state = {
       dpLength3: '',
 
       // Subsea inputs
+      waterDepth: '',
+      airGap: '',
       riserLength: '',
+      riserLengthManual: false,
       bopStatus: 'open', // open, closed
       chokeLength: ''
     });
     if (loaded && typeof loaded === 'object') {
       delete loaded.dpLengthOverride;
+      if (loaded.waterDepth === undefined) loaded.waterDepth = '';
+      if (loaded.airGap === undefined) loaded.airGap = '';
+      if (loaded.riserLength === undefined) loaded.riserLength = '';
+      if (loaded.riserLengthManual === undefined) loaded.riserLengthManual = false;
+      const savedIsSubseaWithRiser = (localStorage.getItem('subseaHasRiser') !== 'false' && localStorage.getItem('subseaSectionType') !== 'riserless');
+      if (savedIsSubseaWithRiser && window.WellControlEngine && typeof window.WellControlEngine.migrateSubseaRiserInputs === 'function') {
+        window.WellControlEngine.migrateSubseaRiserInputs(loaded, {
+          unitSystem: localStorage.getItem('globalUnit') || 'bbl/m',
+          isSubseaWithRiser: true
+        });
+      }
     }
     return loaded;
   })(),
@@ -600,12 +614,20 @@ const saveCalculationToHistory = (type, resultsData, warningsList) => {
   const rigType = state.rigType || (state.flowType === 'subsea' ? 'SUBSEA_FLOATER' : 'LAND');
   const storedInputs = JSON.parse(JSON.stringify(state.calcInputs));
   const holeSizeVal = parseFloat(state.selectedHoleSize || state.customHoleSize) || 0;
-  if (rigType !== 'JACKUP' || holeSizeVal < 36) {
+  if (state.flowType === 'surface' && (rigType !== 'JACKUP' || holeSizeVal < 36)) {
     delete storedInputs.airGap;
     delete storedInputs.waterDepth;
     delete storedInputs.hasSurfaceConductor;
     delete storedInputs.conductorAnnular;
   }
+  if (state.flowType !== 'subsea' || state.hasRiser === false || state.sectionType === 'riserless') {
+    delete storedInputs.riserLengthManual;
+  } else {
+    delete storedInputs.hasSurfaceConductor;
+    delete storedInputs.conductorAnnular;
+  }
+  delete storedInputs.waterDepth_m;
+  delete storedInputs.airGap_m;
   delete storedInputs.marineElevationError;
   delete storedInputs.dpLength;
   delete storedInputs.dpLengthOverride;
@@ -828,15 +850,23 @@ window.viewHistorySnapshot = (id) => {
       try {
         exportBtn.disabled = true;
         exportBtn.textContent = 'Generating PDF...';
+        const hIsFt = item.unitSystem === 'bbl/ft';
+        const hScaleM = (v) => {
+          const n = parseFloat(v);
+          if (!Number.isFinite(n)) return 0;
+          return hIsFt ? (n / 3.28084) : n;
+        };
         const pdfRes = await window.WellControlPdf.generateWellControlReport({
           jobName: item.jobName,
           timestamp: item.date,
           flowType: item.flowType,
-          holeTVD: inp.holeTVD || 0,
-          holeMD: inp.holeMD || inp.holeTVD || 0,
-          shoeTVD: inp.shoeTVD || 0,
-          shoeMD: inp.shoeMD || inp.shoeTVD || 0,
-          riserLength: inp.riserLength || 0,
+          holeTVD: hScaleM(inp.holeTVD),
+          holeMD: hScaleM(inp.holeMD || inp.holeTVD),
+          shoeTVD: hScaleM(inp.shoeTVD),
+          shoeMD: hScaleM(inp.shoeMD || inp.shoeTVD),
+          riserLength: hScaleM(inp.riserLength),
+          waterDepth_m: inp.waterDepth !== undefined ? hScaleM(inp.waterDepth) : (inp.waterDepth_m || 0),
+          airGap_m: inp.airGap !== undefined ? hScaleM(inp.airGap) : (inp.airGap_m || 0),
           stringVolume: res.stringVolume || 0,
           openHoleVolume: res.openHoleVolume || 0,
           annularVolume: res.annularVolume || 0,
@@ -905,6 +935,12 @@ window.loadHistoryItem = (id) => {
   state.calcInputs = JSON.parse(JSON.stringify(item.inputs));
   delete state.calcInputs.dpLengthOverride;
   delete state.calcInputs.dpLength;
+  if (item.flowType === 'subsea' && state.hasRiser !== false && window.WellControlEngine && typeof window.WellControlEngine.migrateSubseaRiserInputs === 'function') {
+    window.WellControlEngine.migrateSubseaRiserInputs(state.calcInputs, {
+      unitSystem: item.unitSystem || state.globalUnit || 'bbl/m',
+      isSubseaWithRiser: true
+    });
+  }
   if (state.calcInputs.wellType === 'vertical' && state.calcInputs.holeTVD !== undefined) {
     state.calcInputs.holeMD = state.calcInputs.holeTVD;
   }
@@ -1512,6 +1548,8 @@ window.refreshCurrentScreenOnLanguageChange = function() {
         const rkbElev = readInput('rkb-elevation-calc'); if (rkbElev !== null) state.calcInputs.rkbGroundElevation = rkbElev;
         const airGapVal = readInput('air-gap-calc'); if (airGapVal !== null) state.calcInputs.airGap = airGapVal;
         const waterDepthVal = readInput('water-depth-calc'); if (waterDepthVal !== null) state.calcInputs.waterDepth = waterDepthVal;
+        const riserWdVal = readInput('riser-water-depth'); if (riserWdVal !== null) state.calcInputs.waterDepth = riserWdVal;
+        const riserAgVal = readInput('riser-air-gap'); if (riserAgVal !== null) state.calcInputs.airGap = riserAgVal;
         const mAirGap = readInput('marine-air-gap'); if (mAirGap !== null) state.calcInputs.marineAirGap = mAirGap;
         const mWaterDepth = readInput('marine-water-depth'); if (mWaterDepth !== null) state.calcInputs.marineWaterDepth = mWaterDepth;
         const mSeabed = readInput('marine-seabed-depth'); if (mSeabed !== null) state.calcInputs.marineSeabedDepth = mSeabed;
@@ -1552,10 +1590,6 @@ window.refreshCurrentScreenOnLanguageChange = function() {
         if (frictionToggle) state.calcInputs.hasSurfaceFriction = frictionToggle.checked;
         const surfFriction = parseNumVal('kd-surface-friction');
         if (surfFriction !== null) state.calcInputs.surfaceFriction_psi = surfFriction;
-        const wdVal = parseNumVal('kd-water-depth');
-        if (wdVal !== null) state.calcInputs.waterDepth_m = wdVal;
-        const agVal = parseNumVal('kd-air-gap');
-        if (agVal !== null) state.calcInputs.airGap_m = agVal;
         const swVal = parseNumVal('kd-seawater-density');
         if (swVal !== null) state.calcInputs.seawaterDensity_ppg = swVal;
         const jobName = parseNumVal('kd-job-name');
@@ -2467,17 +2501,26 @@ const initApp = () => {
       // Convert stack calcInputs depth scale if changed between bbl/ft (ft) and other (m)
       if (state.calcInputs) {
         if (oldCapUnit !== 'bbl/ft' && newCapUnit === 'bbl/ft') {
-          ['holeMD', 'holeTVD', 'shoeMD', 'shoeTVD', 'dcLength', 'dcLength2', 'dcLength3', 'hwdpLength', 'dpLength2', 'dpLength3', 'riserLength', 'chokeLength'].forEach(k => {
-            if (state.calcInputs[k] && !isNaN(parseFloat(state.calcInputs[k]))) {
+          ['holeMD', 'holeTVD', 'shoeMD', 'shoeTVD', 'dcLength', 'dcLength2', 'dcLength3', 'hwdpLength', 'dpLength2', 'dpLength3', 'waterDepth', 'airGap', 'riserLength', 'chokeLength'].forEach(k => {
+            if (state.calcInputs[k] !== undefined && state.calcInputs[k] !== '' && !isNaN(parseFloat(state.calcInputs[k]))) {
               state.calcInputs[k] = (parseFloat(state.calcInputs[k]) * 3.28084).toFixed(1);
             }
           });
         } else if (oldCapUnit === 'bbl/ft' && newCapUnit !== 'bbl/ft') {
-          ['holeMD', 'holeTVD', 'shoeMD', 'shoeTVD', 'dcLength', 'dcLength2', 'dcLength3', 'hwdpLength', 'dpLength2', 'dpLength3', 'riserLength', 'chokeLength'].forEach(k => {
-            if (state.calcInputs[k] && !isNaN(parseFloat(state.calcInputs[k]))) {
+          ['holeMD', 'holeTVD', 'shoeMD', 'shoeTVD', 'dcLength', 'dcLength2', 'dcLength3', 'hwdpLength', 'dpLength2', 'dpLength3', 'waterDepth', 'airGap', 'riserLength', 'chokeLength'].forEach(k => {
+            if (state.calcInputs[k] !== undefined && state.calcInputs[k] !== '' && !isNaN(parseFloat(state.calcInputs[k]))) {
               state.calcInputs[k] = (parseFloat(state.calcInputs[k]) / 3.28084).toFixed(1);
             }
           });
+        }
+        if (state.flowType === 'subsea' && state.hasRiser !== false && !state.calcInputs.riserLengthManual && window.WellControlEngine && typeof window.WellControlEngine.computeDerivedRiserLength === 'function') {
+          const rSync = window.WellControlEngine.computeDerivedRiserLength({
+            waterDepth: state.calcInputs.waterDepth,
+            airGap: state.calcInputs.airGap,
+            manualMode: false,
+            unitLabel: newCapUnit === 'bbl/ft' ? 'ft' : 'm'
+          });
+          state.calcInputs.riserLength = rSync.effectiveDisplay;
         }
         delete state.calcInputs.dpLengthOverride;
         const dpRe = WellControlEngine.computeAutoDpLength({
@@ -4414,7 +4457,10 @@ function renderHoleSizeSelection() {
       state.casingID = String(casingIDVal);
 
       if (wasRiserless || state.calcInputs.riserLength === 0 || state.calcInputs.riserLength === '0') {
+        state.calcInputs.waterDepth = '';
+        state.calcInputs.airGap = '';
         state.calcInputs.riserLength = '';
+        state.calcInputs.riserLengthManual = false;
         state.calcInputs.chokeLength = '';
         state.calcInputs.bopStatus = 'open';
         localStorage.setItem('calcInputs', JSON.stringify(state.calcInputs));
@@ -4881,8 +4927,10 @@ function renderReferenceValues() {
         state.calcInputs.hwdpLength = (state.calcInputs.hwdpLength * 3.28084).toFixed(1);
         state.calcInputs.dpLength2 = (state.calcInputs.dpLength2 * 3.28084).toFixed(1);
         state.calcInputs.dpLength3 = (state.calcInputs.dpLength3 * 3.28084).toFixed(1);
-        state.calcInputs.riserLength = (state.calcInputs.riserLength * 3.28084).toFixed(1);
-        state.calcInputs.chokeLength = (state.calcInputs.chokeLength * 3.28084).toFixed(1);
+        state.calcInputs.waterDepth = scaleDepthField(state.calcInputs.waterDepth, 3.28084);
+        state.calcInputs.airGap = scaleDepthField(state.calcInputs.airGap, 3.28084);
+        state.calcInputs.riserLength = scaleDepthField(state.calcInputs.riserLength, 3.28084);
+        state.calcInputs.chokeLength = scaleDepthField(state.calcInputs.chokeLength, 3.28084);
         state.calcInputs.marineAirGap = scaleDepthField(state.calcInputs.marineAirGap, 3.28084);
         state.calcInputs.marineWaterDepth = scaleDepthField(state.calcInputs.marineWaterDepth, 3.28084);
         state.calcInputs.marineSeabedDepth = scaleDepthField(state.calcInputs.marineSeabedDepth, 3.28084);
@@ -4898,11 +4946,22 @@ function renderReferenceValues() {
         state.calcInputs.hwdpLength = (state.calcInputs.hwdpLength / 3.28084).toFixed(1);
         state.calcInputs.dpLength2 = (state.calcInputs.dpLength2 / 3.28084).toFixed(1);
         state.calcInputs.dpLength3 = (state.calcInputs.dpLength3 / 3.28084).toFixed(1);
-        state.calcInputs.riserLength = (state.calcInputs.riserLength / 3.28084).toFixed(1);
-        state.calcInputs.chokeLength = (state.calcInputs.chokeLength / 3.28084).toFixed(1);
+        state.calcInputs.waterDepth = scaleDepthField(state.calcInputs.waterDepth, 1 / 3.28084);
+        state.calcInputs.airGap = scaleDepthField(state.calcInputs.airGap, 1 / 3.28084);
+        state.calcInputs.riserLength = scaleDepthField(state.calcInputs.riserLength, 1 / 3.28084);
+        state.calcInputs.chokeLength = scaleDepthField(state.calcInputs.chokeLength, 1 / 3.28084);
         state.calcInputs.marineAirGap = scaleDepthField(state.calcInputs.marineAirGap, 1 / 3.28084);
         state.calcInputs.marineWaterDepth = scaleDepthField(state.calcInputs.marineWaterDepth, 1 / 3.28084);
         state.calcInputs.marineSeabedDepth = scaleDepthField(state.calcInputs.marineSeabedDepth, 1 / 3.28084);
+      }
+      if (state.flowType === 'subsea' && state.hasRiser !== false && !state.calcInputs.riserLengthManual && window.WellControlEngine && typeof window.WellControlEngine.computeDerivedRiserLength === 'function') {
+        const rSyncBtn = window.WellControlEngine.computeDerivedRiserLength({
+          waterDepth: state.calcInputs.waterDepth,
+          airGap: state.calcInputs.airGap,
+          manualMode: false,
+          unitLabel: newUnit === 'bbl/ft' ? 'ft' : 'm'
+        });
+        state.calcInputs.riserLength = rSyncBtn.effectiveDisplay;
       }
       delete state.calcInputs.dpLengthOverride;
       const dpReBtn = WellControlEngine.computeAutoDpLength({
@@ -5413,6 +5472,12 @@ function renderReferenceValues() {
     state.reference.selectedHoleSize = state.selectedHoleSize;
     state.reference.casingOD = state.casingOD;
     state.reference.casingID = state.casingID;
+    if (state.flowType === 'subsea' && state.hasRiser !== false) {
+      state.reference.waterDepth = state.calcInputs.waterDepth !== undefined ? state.calcInputs.waterDepth : '';
+      state.reference.airGap = state.calcInputs.airGap !== undefined ? state.calcInputs.airGap : '';
+      state.reference.riserLength = state.calcInputs.riserLength !== undefined ? state.calcInputs.riserLength : '';
+      state.reference.riserLengthManual = !!state.calcInputs.riserLengthManual;
+    }
     state.reference.drillstring = {
       dcType: state.drillstring.dcType,
       dcSize: state.drillstring.dcSize,
@@ -5460,6 +5525,14 @@ function renderReferenceValues() {
     state.calcInputs.holeMD = '';
     state.calcInputs.shoeTVD = '';
     state.calcInputs.shoeMD = '';
+    if (state.flowType === 'subsea' && state.hasRiser !== false) {
+      if ((state.calcInputs.waterDepth === undefined || state.calcInputs.waterDepth === '') && state.reference.waterDepth !== undefined && state.reference.waterDepth !== '') {
+        state.calcInputs.waterDepth = state.reference.waterDepth;
+        state.calcInputs.airGap = state.reference.airGap !== undefined ? state.reference.airGap : '';
+        state.calcInputs.riserLength = state.reference.riserLength !== undefined ? state.reference.riserLength : '';
+        state.calcInputs.riserLengthManual = !!state.reference.riserLengthManual;
+      }
+    }
     state.calcInputs.hasRun = false;
     localStorage.setItem('calcInputs', JSON.stringify(state.calcInputs));
     
@@ -5664,8 +5737,33 @@ function renderCalculations() {
   // SUBSEA: Marine Elevations Card (Riserless Mode Only - above Wellbore and String Parameters)
   // ==========================================
   const isRiserlessSubsea = (state.flowType === 'subsea' && (state.hasRiser === false || state.sectionType === 'riserless'));
+  const isWithRiserSubsea = (state.flowType === 'subsea' && !isRiserlessSubsea);
   if (state.flowType === 'subsea') {
     state.calcInputs.marineReturnsMode = isRiserlessSubsea ? 'riserless' : 'risered';
+  }
+  if (isWithRiserSubsea && typeof WellControlEngine !== 'undefined' && typeof WellControlEngine.migrateSubseaRiserInputs === 'function') {
+    WellControlEngine.migrateSubseaRiserInputs(state.calcInputs, {
+      unitSystem: state.globalUnit || 'bbl/m',
+      isSubseaWithRiser: true
+    });
+  }
+  const initWdVal = (state.calcInputs.waterDepth !== undefined && state.calcInputs.waterDepth !== null) ? String(state.calcInputs.waterDepth) : '';
+  const initAgVal = (state.calcInputs.airGap !== undefined && state.calcInputs.airGap !== null) ? String(state.calcInputs.airGap) : '';
+  const isManualRiserInit = !!state.calcInputs.riserLengthManual;
+  const initRiserDerived = (isWithRiserSubsea && typeof WellControlEngine !== 'undefined' && typeof WellControlEngine.computeDerivedRiserLength === 'function')
+    ? WellControlEngine.computeDerivedRiserLength({
+        waterDepth: initWdVal,
+        airGap: initAgVal,
+        manualRiserLength: (state.calcInputs.riserLength !== undefined && state.calcInputs.riserLength !== null) ? String(state.calcInputs.riserLength) : '',
+        manualMode: isManualRiserInit,
+        unitLabel: dUnit
+      })
+    : { effectiveDisplay: state.calcInputs.riserLength || '', differsFromAuto: false, warningMessage: '' };
+  if (isWithRiserSubsea) {
+    state.calcInputs.riserLength = initRiserDerived.effectiveDisplay;
+    if (state.calcInputs.bopStatus === 'closed' && (!state.calcInputs.chokeLength || parseFloat(state.calcInputs.chokeLength) <= 0) && initRiserDerived.effectiveDisplay) {
+      state.calcInputs.chokeLength = initRiserDerived.effectiveDisplay;
+    }
   }
   let marineCard = null;
   if (isRiserlessSubsea) {
@@ -5781,6 +5879,27 @@ function renderCalculations() {
   formCard.className = 'content-card';
   formCard.innerHTML = `
     <h3 style="font-size:0.95rem; margin-bottom:15px; font-weight:600;">${t('Wellbore and String Parameters', 'Wellbore and String Parameters')}</h3>
+
+    ${isWithRiserSubsea ? `
+    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:15px;">
+      <div class="form-group">
+        <label for="riser-water-depth">${t('Water Depth', 'Water Depth')} (${dUnit})</label>
+        <div style="position:relative; width:100%;">
+          <input type="text" inputmode="decimal" autocomplete="off" class="form-input" id="riser-water-depth" value="${initWdVal}" placeholder="> 0" style="width:100%; padding-right:25px;">
+          ${editIcon}
+        </div>
+        <div id="riser-water-depth-hint" class="wc-depth-hint"></div>
+      </div>
+      <div class="form-group">
+        <label for="riser-air-gap">${t('Air Gap', 'Air Gap')} (${dUnit})</label>
+        <div style="position:relative; width:100%;">
+          <input type="text" inputmode="decimal" autocomplete="off" class="form-input" id="riser-air-gap" value="${initAgVal}" placeholder="0" style="width:100%; padding-right:25px;">
+          ${editIcon}
+        </div>
+        <div id="riser-air-gap-hint" class="wc-depth-hint"></div>
+      </div>
+    </div>
+    ` : ''}
     
     <div style="display:grid; grid-template-columns: 1fr 1fr; gap:15px;">
       <div class="form-group">
@@ -5867,13 +5986,27 @@ function renderCalculations() {
     </div>
     ` : ''}
 
-    ${(state.flowType === 'subsea' && !isRiserlessSubsea) ? `
-    <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:15px;">
-      <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${t('Riser Length', 'Riser Length')} (${dUnit})</label>
-      <div style="position:relative; width:140px; display:inline-block;">
-        <input type="number" step="any" class="form-input" id="riserlength-calc" value="${state.calcInputs.riserLength}" style="width:100%; margin-bottom:0; padding-right:25px;">
-        ${editIcon}
+    ${isWithRiserSubsea ? `
+    <div class="form-group-row" style="display:flex; flex-direction:column; margin-bottom:12px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+        <div style="flex:1; min-width:0;">
+          <div class="wc-riser-label-bar">
+            <label for="riserlength-calc" style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary);">${t('Riser Length', 'Riser Length')} (${dUnit})</label>
+            <span id="riser-mode-badge" class="wc-marine-auto-badge ${isManualRiserInit ? 'is-manual' : ''}">${isManualRiserInit ? t('manual', 'manual') : t('auto', 'auto')}</span>
+            <button type="button" id="riser-manual-toggle" class="wc-riser-edit-btn ${isManualRiserInit ? 'is-active' : ''}" aria-pressed="${isManualRiserInit ? 'true' : 'false'}">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+              <span>${t('Edit', 'Edit')}</span>
+            </button>
+          </div>
+          <div class="wc-riser-subhint">${t('BOP depth from RKB (Water Depth + Air Gap)', 'BOP depth from RKB (Water Depth + Air Gap)')}</div>
+        </div>
+        <div style="position:relative; width:140px; display:inline-block; flex-shrink:0;">
+          <input type="text" inputmode="decimal" autocomplete="off" class="form-input ${isManualRiserInit ? '' : 'wc-dp-readonly'}" id="riserlength-calc" value="${initRiserDerived.effectiveDisplay}" ${isManualRiserInit ? 'style="width:100%; margin-bottom:0; padding-right:25px;"' : 'readonly disabled tabindex="-1" aria-readonly="true"'}>
+          <span id="riser-edit-icon" style="display:${isManualRiserInit ? 'inline' : 'none'};">${editIcon}</span>
+        </div>
       </div>
+      <div id="riser-length-hint" class="wc-depth-hint" style="text-align:right; min-height:0;"></div>
+      <div id="riser-diff-warning" class="wc-depth-hint is-warning" style="display:${initRiserDerived.differsFromAuto ? 'block' : 'none'}; text-align:right;">${initRiserDerived.differsFromAuto ? t(initRiserDerived.warningMessage, initRiserDerived.warningMessage) : ''}</div>
     </div>
     ` : ''}
 
@@ -5881,7 +6014,7 @@ function renderCalculations() {
     <div class="form-group-row" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; gap:15px;">
       <label style="margin-bottom:0; font-size:0.8rem; font-weight:600; text-transform:uppercase; color:var(--text-primary); flex:1;">${t('Choke Line Length', 'Choke Line Length')} (${dUnit})</label>
       <div style="position:relative; width:140px; display:inline-block;">
-        <input type="number" step="any" class="form-input" id="choke-len-calc" value="${state.calcInputs.chokeLength}" style="width:100%; margin-bottom:0; padding-right:25px;">
+        <input type="number" step="any" class="form-input" id="choke-len-calc" value="${state.calcInputs.chokeLength || ''}" style="width:100%; margin-bottom:0; padding-right:25px;">
         ${editIcon}
       </div>
     </div>
@@ -6146,11 +6279,16 @@ function renderCalculations() {
         state.calcInputs.seabedDepth = state.calcInputs.marineSeabedDepth;
 
         state.calcInputs.riserLength = 0;
+        state.calcInputs.riserLengthManual = false;
         state.calcInputs.chokeLength = 0;
         state.calcInputs.bopStatus = 'open';
         state.calcInputs.hasSurfaceConductor = false;
       } else {
-        state.calcInputs.riserLength = getVal(container.querySelector('#' + 'riserlength-calc'));
+        const riserWdEl = container.querySelector('#riser-water-depth');
+        const riserAgEl = container.querySelector('#riser-air-gap');
+        if (riserWdEl) state.calcInputs.waterDepth = getStrictDepthVal(riserWdEl);
+        if (riserAgEl) state.calcInputs.airGap = getStrictDepthVal(riserAgEl);
+        state.calcInputs.riserLength = getStrictDepthVal(container.querySelector('#riserlength-calc'));
         if (state.calcInputs.bopStatus === 'closed') {
           state.calcInputs.chokeLength = getVal(container.querySelector('#' + 'choke-len-calc'));
         } else {
@@ -6187,17 +6325,37 @@ function renderCalculations() {
     });
   }
 
+  const riserWdIn = container.querySelector('#riser-water-depth');
+  const riserAgIn = container.querySelector('#riser-air-gap');
   const riserLengthInputEl = container.querySelector('#riserlength-calc');
-  if (riserLengthInputEl) {
-    riserLengthInputEl.addEventListener('input', () => {
-      syncStateFromInputs();
-      runCalculationsEngine();
-    });
-  }
+  const riserManualToggleBtn = container.querySelector('#riser-manual-toggle');
+  const riserModeBadgeEl = container.querySelector('#riser-mode-badge');
+  const riserEditIconEl = container.querySelector('#riser-edit-icon');
+  const riserDiffWarningEl = container.querySelector('#riser-diff-warning');
+  const riserElevationEls = {
+    waterDepth: riserWdIn,
+    airGap: riserAgIn,
+    riserLength: riserLengthInputEl
+  };
+  const riserElevationHintEls = {
+    waterDepth: container.querySelector('#riser-water-depth-hint'),
+    airGap: container.querySelector('#riser-air-gap-hint'),
+    riserLength: container.querySelector('#riser-length-hint')
+  };
+  const riserElevLastValid = {
+    waterDepth: riserWdIn ? String(riserWdIn.value ?? '') : '',
+    airGap: riserAgIn ? String(riserAgIn.value ?? '') : '',
+    riserLength: riserLengthInputEl ? String(riserLengthInputEl.value ?? '') : ''
+  };
+  const riserElevPreSel = {};
+  const riserElevFlashState = {};
+  const riserElevFlashTimers = {};
 
   const chokeLenInputEl = container.querySelector('#choke-len-calc');
+  let chokeCustomized = !!(chokeLenInputEl && riserLengthInputEl && String(chokeLenInputEl.value).trim() !== '' && String(riserLengthInputEl.value).trim() !== '' && Math.abs((parseFloat(chokeLenInputEl.value) || 0) - (parseFloat(riserLengthInputEl.value) || 0)) > 0.05);
   if (chokeLenInputEl) {
     chokeLenInputEl.addEventListener('input', () => {
+      chokeCustomized = true;
       syncStateFromInputs();
       runCalculationsEngine();
     });
@@ -6227,15 +6385,112 @@ function renderCalculations() {
   const depthFlashTimers = {};
 
   const setDepthHint = (fieldKey, text, mode = 'hint') => {
-    const hEl = depthHintEls[fieldKey];
+    const hEl = depthHintEls[fieldKey] || riserElevationHintEls[fieldKey];
     if (!hEl) return;
     hEl.textContent = text ? t(text, text) : '';
-    hEl.classList.remove('is-error', 'is-notice');
+    hEl.classList.remove('is-error', 'is-notice', 'is-warning');
     if (mode === 'error') hEl.classList.add('is-error');
     else if (mode === 'notice') hEl.classList.add('is-notice');
+    else if (mode === 'warning') hEl.classList.add('is-warning');
+  };
+
+  const syncWithRiserDerivedUI = () => {
+    if (!isWithRiserSubsea || !riserLengthInputEl) return null;
+    const isManual = !!state.calcInputs.riserLengthManual;
+    const derived = WellControlEngine.computeDerivedRiserLength({
+      waterDepth: riserWdIn ? riserWdIn.value : '',
+      airGap: riserAgIn ? riserAgIn.value : '',
+      manualRiserLength: riserLengthInputEl.value,
+      manualMode: isManual,
+      unitLabel: dUnit
+    });
+    if (!isManual && riserLengthInputEl.value !== derived.effectiveDisplay) {
+      riserLengthInputEl.value = derived.effectiveDisplay;
+      riserElevLastValid.riserLength = derived.effectiveDisplay;
+    }
+    if (chokeLenInputEl && !chokeCustomized && derived.effectiveDisplay) {
+      chokeLenInputEl.value = derived.effectiveDisplay;
+    }
+    if (riserModeBadgeEl) {
+      riserModeBadgeEl.textContent = isManual ? t('manual', 'manual') : t('auto', 'auto');
+      riserModeBadgeEl.classList.toggle('is-manual', isManual);
+    }
+    if (riserManualToggleBtn) {
+      riserManualToggleBtn.classList.toggle('is-active', isManual);
+      riserManualToggleBtn.setAttribute('aria-pressed', isManual ? 'true' : 'false');
+    }
+    if (riserEditIconEl) {
+      riserEditIconEl.style.display = isManual ? 'inline' : 'none';
+    }
+    if (isManual) {
+      riserLengthInputEl.readOnly = false;
+      riserLengthInputEl.disabled = false;
+      riserLengthInputEl.tabIndex = 0;
+      riserLengthInputEl.setAttribute('aria-readonly', 'false');
+      riserLengthInputEl.classList.remove('wc-dp-readonly');
+      riserLengthInputEl.style.width = '100%';
+      riserLengthInputEl.style.marginBottom = '0';
+      riserLengthInputEl.style.paddingRight = '25px';
+    } else {
+      riserLengthInputEl.readOnly = true;
+      riserLengthInputEl.disabled = true;
+      riserLengthInputEl.tabIndex = -1;
+      riserLengthInputEl.setAttribute('aria-readonly', 'true');
+      riserLengthInputEl.classList.add('wc-dp-readonly');
+      riserLengthInputEl.style.paddingRight = '';
+    }
+    if (riserDiffWarningEl) {
+      if (derived.differsFromAuto) {
+        riserDiffWarningEl.textContent = t(derived.warningMessage, derived.warningMessage);
+        riserDiffWarningEl.style.display = 'block';
+      } else {
+        riserDiffWarningEl.textContent = '';
+        riserDiffWarningEl.style.display = 'none';
+      }
+    }
+    return derived;
+  };
+
+  const syncWithRiserCalcButtonState = (vRes) => {
+    if (!isWithRiserSubsea) return;
+    const runBtn = container.querySelector('#run-calc-btn');
+    if (!runBtn) return;
+    const wdNum = WellControlEngine.parseCleanDepthNum(riserWdIn ? riserWdIn.value : '');
+    const agTrim = riserAgIn ? String(riserAgIn.value).trim() : '';
+    const agNum = agTrim === '' ? NaN : WellControlEngine.parseCleanDepthNum(agTrim);
+    const rlNum = WellControlEngine.parseCleanDepthNum(riserLengthInputEl ? riserLengthInputEl.value : '');
+    const hTvdNum = WellControlEngine.parseCleanDepthNum(holeTEl ? holeTEl.value : '');
+    const hMdNum = WellControlEngine.parseCleanDepthNum(holeMEl ? holeMEl.value : '');
+    const sTvdNum = WellControlEngine.parseCleanDepthNum(shoeTEl ? shoeTEl.value : '');
+    const sMdNum = WellControlEngine.parseCleanDepthNum(shoeMEl ? shoeMEl.value : '');
+    const dpCheckCur = WellControlEngine.computeAutoDpLength({
+      holeMD: holeMEl ? holeMEl.value : '',
+      components: getActiveStringComponents(),
+      unitLabel: dUnit
+    });
+    const hasBlocking = !vRes.valid
+      || !dpCheckCur.valid
+      || !Number.isFinite(wdNum) || wdNum <= 0
+      || !Number.isFinite(agNum) || agNum < 0
+      || !Number.isFinite(rlNum) || rlNum <= 0
+      || !Number.isFinite(hTvdNum) || hTvdNum <= 0
+      || !Number.isFinite(hMdNum) || hMdNum <= 0
+      || !Number.isFinite(sTvdNum) || sTvdNum <= 0
+      || !Number.isFinite(sMdNum) || sMdNum <= 0;
+
+    if (hasBlocking) {
+      runBtn.disabled = true;
+      runBtn.style.opacity = '0.5';
+      runBtn.style.cursor = 'not-allowed';
+    } else {
+      runBtn.disabled = false;
+      runBtn.style.opacity = '1';
+      runBtn.style.cursor = 'pointer';
+    }
   };
 
   const updateDepthValidationUI = ({ requirePositive = false } = {}) => {
+    if (isWithRiserSubsea) syncWithRiserDerivedUI();
     const seabedVal = isRiserlessSubsea ? (container.querySelector('#marine-seabed-depth')?.value || '') : '';
     const vRes = WellControlEngine.validateWellboreDepths({
       holeTVD: holeTEl ? holeTEl.value : '',
@@ -6244,7 +6499,11 @@ function renderCalculations() {
       shoeMD: shoeMEl ? shoeMEl.value : '',
       wellType: state.calcInputs.wellType,
       isRiserless: isRiserlessSubsea,
+      isWithRiser: isWithRiserSubsea,
       seabedDepth: seabedVal,
+      waterDepth: riserWdIn ? riserWdIn.value : '',
+      airGap: riserAgIn ? riserAgIn.value : '',
+      riserLength: riserLengthInputEl ? riserLengthInputEl.value : '',
       unitLabel: dUnit,
       requirePositive
     });
@@ -6252,14 +6511,17 @@ function renderCalculations() {
     const hTvdNum = WellControlEngine.parseCleanDepthNum(holeTEl ? holeTEl.value : '');
     const hMdNum = WellControlEngine.parseCleanDepthNum(holeMEl ? holeMEl.value : '');
     const sTvdNum = WellControlEngine.parseCleanDepthNum(shoeTEl ? shoeTEl.value : '');
+    const rlNum = isWithRiserSubsea ? WellControlEngine.parseCleanDepthNum(riserLengthInputEl ? riserLengthInputEl.value : '') : NaN;
 
     ['holeTVD', 'holeMD', 'shoeTVD', 'shoeMD'].forEach((f) => {
       const el = depthEls[f];
       if (!el) return;
       const flash = depthFlashState[f];
       const errMsg = vRes.byField[f];
+      // In Vertical Well on With Riser, surface shoeMD errors on shoeTVD too if shoeTVD itself has no TVD error
+      const vertMirroredShoeErr = (f === 'shoeTVD' && !errMsg && isWithRiserSubsea && state.calcInputs.wellType === 'vertical' && vRes.byField.shoeMD) ? vRes.byField.shoeMD : '';
 
-      if (errMsg) {
+      if (errMsg || vertMirroredShoeErr) {
         el.classList.add('wc-input-invalid');
       } else {
         el.classList.remove('wc-input-invalid');
@@ -6274,24 +6536,36 @@ function renderCalculations() {
         setDepthHint(f, errMsg, 'error');
         return;
       }
+      if (vertMirroredShoeErr) {
+        setDepthHint(f, vertMirroredShoeErr, 'error');
+        return;
+      }
 
       // Helper hints when valid / idle
       if (f === 'shoeTVD') {
         if (!Number.isFinite(hTvdNum) || hTvdNum <= 0) {
           setDepthHint(f, 'Enter Hole TVD first', 'hint');
+        } else if (isWithRiserSubsea) {
+          setDepthHint(f, `${t('Max:', 'Max:')} < ${holeTEl.value.trim()} ${dUnit}`, 'hint');
         } else {
           setDepthHint(f, `${t('Max:', 'Max:')} ${holeTEl.value.trim()} ${dUnit}`, 'hint');
         }
       } else if (f === 'shoeMD') {
+        const minRiserPart = (isWithRiserSubsea && Number.isFinite(rlNum) && rlNum > 0) ? `${t('Min:', 'Min:')} > ${riserLengthInputEl.value.trim()} ${dUnit} • ` : '';
         if (state.calcInputs.wellType === 'vertical') {
           if (!Number.isFinite(hTvdNum) || hTvdNum <= 0) {
             setDepthHint(f, 'Enter Hole TVD first', 'hint');
+          } else if (isWithRiserSubsea) {
+            setDepthHint(f, `${minRiserPart}${t('Max:', 'Max:')} < ${holeTEl.value.trim()} ${dUnit}`, 'hint');
           } else {
             setDepthHint(f, `${t('Max:', 'Max:')} ${holeTEl.value.trim()} ${dUnit}`, 'hint');
           }
         } else {
           if (!Number.isFinite(hMdNum) || hMdNum <= 0) {
             setDepthHint(f, (!Number.isFinite(hTvdNum) || hTvdNum <= 0) ? 'Enter Hole TVD first' : 'Enter Hole MD first', 'hint');
+          } else if (isWithRiserSubsea) {
+            const lowBound = Math.max(Number.isFinite(sTvdNum) ? sTvdNum : 0, Number.isFinite(rlNum) ? rlNum : 0);
+            setDepthHint(f, `${t('Min:', 'Min:')} ${lowBound > 0 ? (Number.isFinite(rlNum) && rlNum >= (sTvdNum || 0) ? `> ${riserLengthInputEl.value.trim()}` : shoeTEl.value.trim()) : '0'} ${dUnit} • ${t('Max:', 'Max:')} < ${holeMEl.value.trim()} ${dUnit}`, 'hint');
           } else if (Number.isFinite(sTvdNum) && sTvdNum > 0) {
             setDepthHint(f, `${t('Min:', 'Min:')} ${shoeTEl.value.trim()} ${dUnit} • ${t('Max:', 'Max:')} ${holeMEl.value.trim()} ${dUnit}`, 'hint');
           } else {
@@ -6305,8 +6579,117 @@ function renderCalculations() {
       }
     });
 
+    if (isWithRiserSubsea) {
+      ['waterDepth', 'airGap', 'riserLength'].forEach((rf) => {
+        const el = riserElevationEls[rf];
+        if (!el) return;
+        const flash = riserElevFlashState[rf];
+        const errMsg = vRes.byField[rf];
+        if (errMsg) {
+          el.classList.add('wc-input-invalid');
+        } else {
+          el.classList.remove('wc-input-invalid');
+        }
+        if (flash) {
+          setDepthHint(rf, flash.text, flash.mode);
+        } else if (errMsg) {
+          setDepthHint(rf, errMsg, 'error');
+        } else if (rf === 'waterDepth') {
+          const wdEmpty = String(el.value ?? '').trim() === '';
+          setDepthHint(rf, wdEmpty ? `${t('Required', 'Required')} (> 0 ${dUnit})` : '', 'hint');
+        } else if (rf === 'airGap') {
+          const agEmpty = String(el.value ?? '').trim() === '';
+          setDepthHint(rf, agEmpty ? `${t('Required', 'Required')} (≥ 0 ${dUnit})` : '', 'hint');
+        } else {
+          setDepthHint(rf, '', 'hint');
+        }
+      });
+      syncWithRiserCalcButtonState(vRes);
+    }
+
     return vRes;
   };
+
+  if (isWithRiserSubsea) {
+    const flashRiserElevRejection = (rf, message) => {
+      const el = riserElevationEls[rf];
+      if (riserElevFlashTimers[rf]) clearTimeout(riserElevFlashTimers[rf]);
+      riserElevFlashState[rf] = { text: message, mode: 'error' };
+      if (el) el.classList.add('wc-input-error-flash');
+      updateDepthValidationUI();
+      riserElevFlashTimers[rf] = setTimeout(() => {
+        delete riserElevFlashState[rf];
+        if (el) el.classList.remove('wc-input-error-flash');
+        updateDepthValidationUI();
+      }, 1500);
+    };
+
+    const handleRiserElevationInput = (rf) => {
+      const el = riserElevationEls[rf];
+      if (!el) return;
+      const guard = WellControlEngine.guardWithRiserElevationInput({
+        candidateRaw: el.value,
+        prevValidRaw: riserElevLastValid[rf]
+      });
+      if (!guard.accepted) {
+        el.value = guard.value;
+        const sel = riserElevPreSel[rf];
+        if (sel && typeof el.setSelectionRange === 'function') {
+          try {
+            const maxLen = el.value.length;
+            el.setSelectionRange(Math.min(sel.start ?? maxLen, maxLen), Math.min(sel.end ?? maxLen, maxLen));
+          } catch (_) {}
+        }
+        flashRiserElevRejection(rf, guard.message);
+        return;
+      }
+      if (riserElevFlashState[rf]) {
+        if (riserElevFlashTimers[rf]) clearTimeout(riserElevFlashTimers[rf]);
+        delete riserElevFlashState[rf];
+        el.classList.remove('wc-input-error-flash');
+      }
+      riserElevLastValid[rf] = guard.value;
+      updateDepthValidationUI();
+      syncStateFromInputs();
+      runCalculationsEngine();
+    };
+
+    ['waterDepth', 'airGap', 'riserLength'].forEach((rf) => {
+      const el = riserElevationEls[rf];
+      if (!el) return;
+      const capSel = () => {
+        try {
+          riserElevPreSel[rf] = { start: el.selectionStart, end: el.selectionEnd };
+        } catch (_) {}
+      };
+      el.addEventListener('focus', capSel);
+      el.addEventListener('mouseup', capSel);
+      el.addEventListener('keyup', capSel);
+      el.addEventListener('beforeinput', capSel);
+      el.addEventListener('input', () => handleRiserElevationInput(rf));
+      el.addEventListener('change', () => handleRiserElevationInput(rf));
+    });
+
+    if (riserLengthInputEl) {
+      riserLengthInputEl.addEventListener('focus', () => {
+        if (!state.calcInputs.riserLengthManual) riserLengthInputEl.blur();
+      });
+    }
+
+    if (riserManualToggleBtn) {
+      riserManualToggleBtn.addEventListener('click', () => {
+        const nextManual = !state.calcInputs.riserLengthManual;
+        state.calcInputs.riserLengthManual = nextManual;
+        syncWithRiserDerivedUI();
+        if (nextManual && riserLengthInputEl) {
+          riserLengthInputEl.focus();
+        }
+        updateDepthValidationUI();
+        syncStateFromInputs();
+        runCalculationsEngine();
+      });
+    }
+  }
 
   const flashDepthRejection = (fieldKey, message) => {
     const el = depthEls[fieldKey];
@@ -6504,6 +6887,7 @@ function renderCalculations() {
 
     compLastValid[compKey] = guard.value;
     updateDPLength();
+    if (isWithRiserSubsea) updateDepthValidationUI();
     syncStateFromInputs();
     runCalculationsEngine();
   };
@@ -6967,12 +7351,24 @@ function runCalculationsEngine() {
   const isBblFt = (unit === 'bbl/ft');
 
   const isRiserless = (state.flowType === 'subsea' && (state.hasRiser === false || state.sectionType === 'riserless'));
+  const isWithRiser = (state.flowType === 'subsea' && !isRiserless);
   if (isRiserless) {
     inputs.riserLength = 0;
+    inputs.riserLengthManual = false;
     inputs.chokeLength = 0;
     inputs.airGap = 0;
     inputs.waterDepth = 0;
     inputs.bopStatus = 'open';
+  } else if (isWithRiser && !inputs.riserLengthManual && typeof WellControlEngine !== 'undefined' && typeof WellControlEngine.computeDerivedRiserLength === 'function') {
+    const rSyncEng = WellControlEngine.computeDerivedRiserLength({
+      waterDepth: inputs.waterDepth,
+      airGap: inputs.airGap,
+      manualMode: false,
+      unitLabel: isBblFt ? 'ft' : 'm'
+    });
+    if (rSyncEng.effectiveDisplay !== '') {
+      inputs.riserLength = rSyncEng.effectiveDisplay;
+    }
   }
 
   // Final calculation safety guard: never calculate or display results if wellbore depth rules or string component limits are violated
@@ -6983,7 +7379,11 @@ function runCalculationsEngine() {
     shoeMD: inputs.shoeMD,
     wellType: inputs.wellType || 'vertical',
     isRiserless,
+    isWithRiser,
     seabedDepth: isRiserless ? inputs.marineSeabedDepth : '',
+    waterDepth: isWithRiser ? inputs.waterDepth : '',
+    airGap: isWithRiser ? inputs.airGap : '',
+    riserLength: isWithRiser ? inputs.riserLength : '',
     unitLabel: isBblFt ? 'ft' : 'm',
     requirePositive: false
   });
@@ -7490,7 +7890,7 @@ function runCalculationsEngine() {
   const bottomsUpStrokes = effectivePumpOutput > 0 ? (annularVolume / effectivePumpOutput) : 0;
   const strokesToBop = (effectivePumpOutput > 0 && state.flowType === 'subsea' && state.hasRiser !== false && state.sectionType !== 'riserless') ? (annularVolBelowBop / effectivePumpOutput) : 0;
 
-  const chokeLenMeters = (state.flowType === 'subsea' && state.hasRiser !== false && state.sectionType !== 'riserless') ? toMeters(inputs.chokeLength || (inputs.riserLength || 200)) : 0;
+  const chokeLenMeters = (state.flowType === 'subsea' && state.hasRiser !== false && state.sectionType !== 'riserless') ? toMeters(inputs.chokeLength || inputs.riserLength || 0) : 0;
   const chokeLineVolLiters = (state.flowType === 'subsea' && state.hasRiser !== false && state.sectionType !== 'riserless') ? chokeLenMeters * (ref.chokeCapacity || 3.167) : 0;
   const chokeLineStrokes = effectivePumpOutput > 0 ? (chokeLineVolLiters / effectivePumpOutput) : 0;
 
@@ -7501,6 +7901,7 @@ function runCalculationsEngine() {
   state.calcInputs.bottomsUpStrokes = bottomsUpStrokes;
   state.calcInputs.shoeToSurfaceStrokes = shoeToSurfaceStrokes;
   state.calcInputs.stringVolumeBbl = stringVolume / 158.987294928;
+  state.calcInputs.openHoleVolumeBbl = openHoleVolume / 158.987294928;
   state.calcInputs.annularVolumeBbl = annularVolume / 158.987294928;
   state.calcInputs.totalSystemVolumeBbl = totalSystemVolume / 158.987294928;
 
@@ -7916,6 +8317,33 @@ function renderKillDataSheet() {
   const isLand = (rigType === 'LAND');
   const isSurface = !isSubsea;
 
+  if (isSubsea && state.hasRiser !== false && typeof WellControlEngine !== 'undefined' && typeof WellControlEngine.migrateSubseaRiserInputs === 'function') {
+    WellControlEngine.migrateSubseaRiserInputs(state.calcInputs, {
+      unitSystem: unit || 'bbl/m',
+      isSubseaWithRiser: true
+    });
+  }
+
+  const parseFiniteNum = (v) => {
+    if (v === undefined || v === null || String(v).trim() === '') return NaN;
+    const n = parseFloat(String(v).replace(',', '.'));
+    return Number.isFinite(n) ? n : NaN;
+  };
+  const wdRawNum = parseFiniteNum(state.calcInputs.waterDepth);
+  const agRawNum = parseFiniteNum(state.calcInputs.airGap);
+  const rlRawNum = parseFiniteNum(state.calcInputs.riserLength);
+  const hasValidWaterDepth = Number.isFinite(wdRawNum) && wdRawNum > 0;
+  const hasValidAirGap = Number.isFinite(agRawNum) && agRawNum >= 0;
+  const hasValidRiserLength = Number.isFinite(rlRawNum) && rlRawNum > 0;
+
+  const waterDepth_m = hasValidWaterDepth ? (isBblFt ? (wdRawNum / 3.28084) : wdRawNum) : 0;
+  const airGap_m = hasValidAirGap ? (isBblFt ? (agRawNum / 3.28084) : agRawNum) : 0;
+  const riserLength_m = hasValidRiserLength ? (isBblFt ? (rlRawNum / 3.28084) : rlRawNum) : 0;
+
+  const hasCalculatedHoleData = !!state.calcInputs.hasRun && holeTVD_m > 0 && shoeTVD_m > 0 && strokes > 0;
+  const hasValidSubseaData = !isSubsea || (hasValidWaterDepth && hasValidAirGap && hasValidRiserLength);
+  const missingPrereqs = !hasCalculatedHoleData || !hasValidSubseaData;
+
   let rigBadgeText = 'Subsea Stack';
   let rigBadgeClass = 'badge-primary';
   if (isLand) {
@@ -7927,11 +8355,11 @@ function renderKillDataSheet() {
   }
 
   const pumpOutputBbl = state.reference ? (state.reference.pumpOutput * 0.00628981) : 0.1176;
-  const shoeToSurfaceStrokes = state.calcInputs.shoeToSurfaceStrokes !== undefined 
-    ? parseFloat(state.calcInputs.shoeToSurfaceStrokes) 
-    : (pumpOutputBbl > 0 && totalAnnulusVolBbl > 1767.5 ? (totalAnnulusVolBbl - 1767.5) / pumpOutputBbl : 0);
-  const bottomsUpStrokes = state.calcInputs.bottomsUpStrokes !== undefined 
-    ? parseFloat(state.calcInputs.bottomsUpStrokes) 
+  const shoeToSurfaceStrokes = state.calcInputs.shoeToSurfaceStrokes !== undefined
+    ? parseFloat(state.calcInputs.shoeToSurfaceStrokes)
+    : 0;
+  const bottomsUpStrokes = state.calcInputs.bottomsUpStrokes !== undefined
+    ? parseFloat(state.calcInputs.bottomsUpStrokes)
     : (pumpOutputBbl > 0 ? (totalAnnulusVolBbl / pumpOutputBbl) : 0);
 
   // Stored inputs
@@ -7942,8 +8370,6 @@ function renderKillDataSheet() {
   let initialSICP_psi = state.calcInputs.killSICP_psi !== undefined ? parseFloat(state.calcInputs.killSICP_psi) : (parseFloat(state.calcInputs.killSICP) || 222);
   let initialCLF_psi = state.calcInputs.killCLF_psi !== undefined ? parseFloat(state.calcInputs.killCLF_psi) : 140;
   let initialPitGain = state.calcInputs.pitGain_bbl !== undefined ? parseFloat(state.calcInputs.pitGain_bbl) : 10;
-  let initialWaterDepth_m = state.calcInputs.waterDepth_m !== undefined ? parseFloat(state.calcInputs.waterDepth_m) : 1000;
-  let initialAirGap_m = state.calcInputs.airGap_m !== undefined ? parseFloat(state.calcInputs.airGap_m) : 25;
   let initialSeawater_ppg = state.calcInputs.seawaterDensity_ppg !== undefined ? parseFloat(state.calcInputs.seawaterDensity_ppg) : 8.55;
   let initialTripMargin_ppg = state.calcInputs.tripMargin_ppg !== undefined ? parseFloat(state.calcInputs.tripMargin_ppg) : 0;
   let initialSurfaceFriction_psi = state.calcInputs.surfaceFriction_psi !== undefined ? parseFloat(state.calcInputs.surfaceFriction_psi) : 0;
@@ -8017,16 +8443,36 @@ function renderKillDataSheet() {
       </div>
 
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; font-size:0.8rem; background:var(--bg-subtle); padding:10px; border-radius:8px; border:1px solid var(--border-subtle);">
-        <div><span style="color:var(--text-secondary);">${t('Hole TVD', 'Hole TVD')}:</span> <strong>${fmtDisplay(toDisplayDepth(holeTVD_m), 1)} ${dUnit}</strong></div>
-        <div><span style="color:var(--text-secondary);">${t('Shoe TVD', 'Shoe TVD')}:</span> <strong>${fmtDisplay(toDisplayDepth(shoeTVD_m), 1)} ${dUnit}</strong></div>
-        <div><span style="color:var(--text-secondary);">${t('Surface to Bit', 'Surface to Bit')}:</span> <strong>${Math.round(strokes).toLocaleString()} stks</strong> <span style="font-size:0.7rem; color:var(--text-secondary);">(${(strokes / pumpSpm).toFixed(1)} min)</span></div>
-        <div><span style="color:var(--text-secondary);">${t('String Volume', 'String Volume')}:</span> <strong>${fmtDisplay(toDisplayVol(stringVolBbl), 1)} ${volUnit}</strong></div>
+        <div><span style="color:var(--text-secondary);">${t('Hole TVD', 'Hole TVD')}:</span> <strong>${holeTVD_m > 0 ? `${fmtDisplay(toDisplayDepth(holeTVD_m), 1)} ${dUnit}` : '-'}</strong></div>
+        <div><span style="color:var(--text-secondary);">${t('Shoe TVD', 'Shoe TVD')}:</span> <strong>${shoeTVD_m > 0 ? `${fmtDisplay(toDisplayDepth(shoeTVD_m), 1)} ${dUnit}` : '-'}</strong></div>
+        <div><span style="color:var(--text-secondary);">${t('Surface to Bit', 'Surface to Bit')}:</span> <strong>${strokes > 0 ? `${Math.round(strokes).toLocaleString()} stks` : '-'}</strong> ${strokes > 0 ? `<span style="font-size:0.7rem; color:var(--text-secondary);">(${(strokes / pumpSpm).toFixed(1)} min)</span>` : ''}</div>
+        <div><span style="color:var(--text-secondary);">${t('String Volume', 'String Volume')}:</span> <strong>${stringVolBbl > 0 ? `${fmtDisplay(toDisplayVol(stringVolBbl), 1)} ${volUnit}` : '-'}</strong></div>
+        ${isSubsea ? `
+        <div><span style="color:var(--text-secondary);">${t('Water Depth', 'Water Depth')}:</span> <strong id="kd-ref-water-depth">${hasValidWaterDepth ? `${fmtDisplay(toDisplayDepth(waterDepth_m), 1)} ${dUnit}` : '-'}</strong></div>
+        <div><span style="color:var(--text-secondary);">${t('Air Gap', 'Air Gap')}:</span> <strong id="kd-ref-air-gap">${hasValidAirGap ? `${fmtDisplay(toDisplayDepth(airGap_m), 1)} ${dUnit}` : '-'}</strong></div>
+        <div style="grid-column:span 2; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; padding-top:6px; border-top:1px dashed var(--border-subtle);">
+          <span><span style="color:var(--text-secondary);">${t('Riser / BOP Depth', 'Riser / BOP Depth')}:</span> <strong id="kd-ref-riser-depth">${hasValidRiserLength ? `${fmtDisplay(toDisplayDepth(riserLength_m), 1)} ${dUnit}${state.calcInputs.riserLengthManual ? ` (${t('manual', 'manual')})` : ''}` : '-'}</strong></span>
+          <button type="button" id="kd-edit-hole-link" class="wc-kd-edit-link">${t('Edit on hole screen', 'Edit on hole screen')}</button>
+        </div>
+        ` : ''}
         ${isSurface ? `
-        <div><span style="color:var(--text-secondary);">${t('Shoe to Surface Strokes', 'Shoe to Surface Strokes')}:</span> <strong>${Math.round(shoeToSurfaceStrokes).toLocaleString()} stks</strong> <span style="font-size:0.7rem; color:var(--text-secondary);">(${(shoeToSurfaceStrokes / pumpSpm).toFixed(1)} min)</span></div>
-        <div><span style="color:var(--text-secondary);">${t('Bottoms-Up (Annulus)', 'Bottoms-Up (Annulus)')}:</span> <strong>${Math.round(bottomsUpStrokes).toLocaleString()} stks</strong> <span style="font-size:0.7rem; color:var(--text-secondary);">(${(bottomsUpStrokes / pumpSpm).toFixed(1)} min)</span></div>
+        <div><span style="color:var(--text-secondary);">${t('Shoe to Surface Strokes', 'Shoe to Surface Strokes')}:</span> <strong>${shoeToSurfaceStrokes > 0 ? `${Math.round(shoeToSurfaceStrokes).toLocaleString()} stks` : '-'}</strong> ${shoeToSurfaceStrokes > 0 ? `<span style="font-size:0.7rem; color:var(--text-secondary);">(${(shoeToSurfaceStrokes / pumpSpm).toFixed(1)} min)</span>` : ''}</div>
+        <div><span style="color:var(--text-secondary);">${t('Bottoms-Up (Annulus)', 'Bottoms-Up (Annulus)')}:</span> <strong>${bottomsUpStrokes > 0 ? `${Math.round(bottomsUpStrokes).toLocaleString()} stks` : '-'}</strong> ${bottomsUpStrokes > 0 ? `<span style="font-size:0.7rem; color:var(--text-secondary);">(${(bottomsUpStrokes / pumpSpm).toFixed(1)} min)</span>` : ''}</div>
         ` : ''}
       </div>
     </div>
+
+    ${missingPrereqs ? `
+    <div id="kd-missing-prereq-banner" class="wc-kd-prereq-banner">
+      <div style="font-weight:700; margin-bottom:4px;">${t('Hole Screen Calculation Required', 'Hole Screen Calculation Required')}</div>
+      <div style="color:var(--text-secondary); margin-bottom:8px;">
+        ${!hasCalculatedHoleData
+          ? t('Run Calculate on the hole screen first so depths, volumes, strokes, and subsea elevations are synced here.', 'Run Calculate on the hole screen first so depths, volumes, strokes, and subsea elevations are synced here.')
+          : t('Water Depth, Air Gap, and Riser / BOP depth are missing on the hole screen. Enter them on the hole screen before calculating.', 'Water Depth, Air Gap, and Riser / BOP depth are missing on the hole screen. Enter them on the hole screen before calculating.')}
+      </div>
+      <button type="button" id="kd-prereq-hole-btn" class="btn btn-secondary" style="padding:7px 12px; font-size:0.78rem; width:auto;">${t('Edit on hole screen', 'Edit on hole screen')}</button>
+    </div>
+    ` : ''}
 
     <!-- 2. INPUT WELL CONTROL DATA -->
     <div class="content-card compact-card" style="margin-bottom:12px; padding: 12px 14px;">
@@ -8151,26 +8597,10 @@ function renderKillDataSheet() {
         </div>
         ` : ''}
 
-        <!-- Subsea Margin Inputs (Water Depth, Air Gap, Seawater) -->
+        <!-- Subsea Fluid Properties (Seawater Density only; Water Depth & Air Gap read from Hole Screen) -->
         ${isSubsea ? `
         <div style="background:rgba(59, 130, 246, 0.05); padding:10px; border-radius:8px; border:1px solid rgba(59, 130, 246, 0.2); display:flex; flex-direction:column; gap:8px;">
-          <div style="font-size:0.75rem; font-weight:700; color:var(--text-primary); text-transform:uppercase;">${t('Subsea Water & Air Margins', 'Subsea Water & Air Margins')}</div>
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-            <div>
-              <label style="font-size:0.7rem; color:var(--text-secondary); margin-bottom:2px; display:block;">${t('Water Depth', 'Water Depth')} (${dUnit})</label>
-              <div style="position:relative;">
-                <input type="text" inputmode="decimal" pattern="[0-9]*[.,]?[0-9]*" class="form-input" id="kd-water-depth" value="${fmtDisplay(toDisplayDepth(initialWaterDepth_m), 0)}" style="width:100%; font-size:0.8rem; padding:6px 25px 6px 8px; margin-bottom:0; text-align:right;">
-                ${editIcon}
-              </div>
-            </div>
-            <div>
-              <label style="font-size:0.7rem; color:var(--text-secondary); margin-bottom:2px; display:block;">${t('Air Gap', 'Air Gap')} (${dUnit})</label>
-              <div style="position:relative;">
-                <input type="text" inputmode="decimal" pattern="[0-9]*[.,]?[0-9]*" class="form-input" id="kd-air-gap" value="${fmtDisplay(toDisplayDepth(initialAirGap_m), 0)}" style="width:100%; font-size:0.8rem; padding:6px 25px 6px 8px; margin-bottom:0; text-align:right;">
-                ${editIcon}
-              </div>
-            </div>
-          </div>
+          <div style="font-size:0.75rem; font-weight:700; color:var(--text-primary); text-transform:uppercase;">${t('Subsea Fluid Properties', 'Subsea Fluid Properties')}</div>
           <div>
             <label style="font-size:0.7rem; color:var(--text-secondary); margin-bottom:2px; display:block;">${t('Seawater Density', 'Seawater Density')} (${mwUnit})</label>
             <div style="position:relative;">
@@ -8460,9 +8890,8 @@ function renderKillDataSheet() {
     const surfaceFrictionDisplay = parseNum('kd-surface-friction');
     const hasSurfaceFrictionChecked = document.getElementById('kd-friction-toggle')?.checked ?? false;
 
-    const waterDepthDisplay = parseNum('kd-water-depth');
-    const airGapDisplay = parseNum('kd-air-gap');
     const seawaterDisplay = parseNum('kd-seawater-density');
+    const swDensityPpg = isSubsea ? fromDisplayMw(seawaterDisplay) : 8.55;
 
     return {
       holeTVD_m: holeTVD_m,
@@ -8480,9 +8909,14 @@ function renderKillDataSheet() {
       rigType: rigType,
       flowType: state.flowType,
       pitGain_bbl: fromDisplayVol(pitGainDisplay),
-      waterDepth_m: isSubsea ? (isBblFt ? (waterDepthDisplay / 3.28084) : waterDepthDisplay) : 0,
-      airGap_m: isSubsea ? (isBblFt ? (airGapDisplay / 3.28084) : airGapDisplay) : 0,
-      seawaterDensity_ppg: isSubsea ? fromDisplayMw(seawaterDisplay) : 8.55,
+      waterDepth: isSubsea ? waterDepth_m : 0,
+      waterDepth_m: isSubsea ? waterDepth_m : 0,
+      airGap: isSubsea ? airGap_m : 0,
+      airGap_m: isSubsea ? airGap_m : 0,
+      riserLength: isSubsea ? riserLength_m : 0,
+      riserLengthManual: isSubsea ? !!state.calcInputs.riserLengthManual : false,
+      seawaterDensity: swDensityPpg,
+      seawaterDensity_ppg: swDensityPpg,
       pumpOutput_bbl_stk: pumpOutputBbl,
       casingSize: state.selectedHoleSize || '20',
       stringVolume_bbl: stringVolBbl,
@@ -8809,6 +9243,10 @@ function renderKillDataSheet() {
 
   // Core Calculation and Validation Execution Flow
   const executeCalculationFlow = () => {
+    if (missingPrereqs) {
+      showToast(t('Run Calculate on the hole screen first.', 'Run Calculate on the hole screen first.'));
+      return;
+    }
     const inputs = readCanonicalInputs();
 
     // 1. Validate inputs
@@ -8985,11 +9423,10 @@ function renderKillDataSheet() {
         dynSicpBadge.textContent = results.statuses.dynSicpStatus.status;
       }
 
-      // Riser Displacement
-      const riserLengthMeters = isBblFt ? (parseFloat(state.calcInputs.riserLength || 0) / 3.28084) : parseFloat(state.calcInputs.riserLength || 0);
-      const riserVolLiters = riserLengthMeters * (state.reference ? state.reference.riserAnnular : 0);
-      const riserVolBbl = riserVolLiters * 0.00628981;
-      const pumpOutputLiters = state.reference ? state.reference.pumpOutput : 18.7;
+      // Riser Displacement (reads shared riserLength / BOP depth)
+      const riserVolLiters = riserLength_m * (state.reference ? state.reference.riserAnnular : 0);
+      const riserVolBbl = riserVolLiters / 158.987294928;
+      const pumpOutputLiters = state.reference ? state.reference.pumpOutput : 18.69;
       const riserStrokes = pumpOutputLiters > 0 ? (riserVolLiters / pumpOutputLiters) : 0;
 
       const riserDispEl = document.getElementById('kd-out-riser-disp');
@@ -9114,9 +9551,31 @@ function renderKillDataSheet() {
     showToast(t('Kill sheet calculated successfully!', 'Kill sheet calculated successfully!'));
   };
 
+  // Bind Edit on hole screen navigation links
+  const navigateToHoleScreen = () => {
+    const targetScreen = `${state.flowType || 'subsea'}-calculations`;
+    const prevNav = (typeof navStack !== 'undefined' && navStack.length >= 2) ? navStack[navStack.length - 2] : null;
+    if (prevNav && prevNav.screen === targetScreen && typeof navigateBack === 'function') {
+      navigateBack();
+    } else {
+      navigateTo(targetScreen);
+    }
+  };
+  const editHoleLink = document.getElementById('kd-edit-hole-link');
+  if (editHoleLink) editHoleLink.onclick = navigateToHoleScreen;
+  const prereqHoleBtn = document.getElementById('kd-prereq-hole-btn');
+  if (prereqHoleBtn) prereqHoleBtn.onclick = navigateToHoleScreen;
+
   // Bind GO Button
   const goBtn = document.getElementById('kd-go-btn');
   if (goBtn) {
+    if (missingPrereqs) {
+      goBtn.disabled = true;
+      goBtn.classList.add('btn-disabled');
+      goBtn.style.opacity = '0.45';
+      goBtn.style.cursor = 'not-allowed';
+      goBtn.style.pointerEvents = 'none';
+    }
     goBtn.onclick = () => {
       executeCalculationFlow();
     };
@@ -9181,10 +9640,14 @@ function renderKillDataSheet() {
           bottomsUpStrokes: bottomsUpStrokes,
           spm: pumpSpm,
           stringVolume: stringVolBbl,
-          openHoleVolume: 1767.5,
+          openHoleVolume: state.calcInputs.openHoleVolumeBbl || 0,
           annularVolume: totalAnnulusVolBbl,
           totalSystemVolume: totalSystemVolBbl,
           pumpOutput: pumpOutputBbl,
+          riserLength: isSubsea ? Number(riserLength_m.toFixed(1)) : 0,
+          riserDisplacementStrokes: isSubsea && state.reference && state.reference.pumpOutput > 0
+            ? Math.round((riserLength_m * (state.reference.riserAnnular || 0)) / state.reference.pumpOutput)
+            : 0,
           omw: lastCalcResults.omw,
           lotEmw: lastCalcResults.lotEmw,
           lotSafetyFactor: activeLotSf,
@@ -9210,8 +9673,8 @@ function renderKillDataSheet() {
           riserMarginPpg: lastCalcResults.subseaMargins?.riserMarginPpg || 0,
           bhpReductionPsi: lastCalcResults.subseaMargins?.bhpReductionPsi || 0,
           pitGain: fromDisplayVol(parseFloat(document.getElementById('kd-pit-gain')?.value) || 10),
-          waterDepth_m: isBblFt ? (parseFloat(document.getElementById('kd-water-depth')?.value || 0) / 3.28084) : (parseFloat(document.getElementById('kd-water-depth')?.value || 0)),
-          airGap_m: isBblFt ? (parseFloat(document.getElementById('kd-air-gap')?.value || 0) / 3.28084) : (parseFloat(document.getElementById('kd-air-gap')?.value || 0)),
+          waterDepth_m: isSubsea ? waterDepth_m : 0,
+          airGap_m: isSubsea ? airGap_m : 0,
           seawaterDensity_ppg: fromDisplayMw(parseFloat(document.getElementById('kd-seawater-density')?.value || 0)),
           rkbGroundElevation: state.calcInputs.rkbGroundElevation || null,
           depthBelowMudline_m: state.calcInputs.depthBelowMudline_m || null,
@@ -9277,8 +9740,6 @@ function renderKillDataSheet() {
       if (id === 'kd-sicp') state.calcInputs.killSICP_psi = fromDisplayPress(rawVal);
       if (id === 'kd-clf') state.calcInputs.killCLF_psi = fromDisplayPress(rawVal);
       if (id === 'kd-pit-gain') state.calcInputs.pitGain_bbl = fromDisplayVol(rawVal);
-      if (id === 'kd-water-depth') state.calcInputs.waterDepth_m = isBblFt ? (rawVal / 3.28084) : rawVal;
-      if (id === 'kd-air-gap') state.calcInputs.airGap_m = isBblFt ? (rawVal / 3.28084) : rawVal;
       if (id === 'kd-seawater-density') state.calcInputs.seawaterDensity_ppg = fromDisplayMw(rawVal);
 
       localStorage.setItem('calcInputs', JSON.stringify(state.calcInputs));

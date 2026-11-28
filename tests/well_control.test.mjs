@@ -1216,6 +1216,117 @@ assert.strictEqual(gShrink.accepted, true, 'Allows shrinking excessive component
 
 console.log('PASSED: Shared auto DP 1 calculation & string component guards verified!\n');
 
+// TEST 14: Subsea With-Riser Water Depth / Air Gap Derivation, Validation & Migration
+console.log('--- TEST 14: Subsea With-Riser Single Source of Truth ---');
+assert.strictEqual(typeof WellControlEngine.computeDerivedRiserLength, 'function');
+assert.strictEqual(typeof WellControlEngine.guardWithRiserElevationInput, 'function');
+assert.strictEqual(typeof WellControlEngine.migrateSubseaRiserInputs, 'function');
+
+// 14.1 Auto mode: 1000 + 25 = 1025, 1100 + 25 = 1125
+const wrAuto1 = WellControlEngine.computeDerivedRiserLength({
+  waterDepth: '1000',
+  airGap: '25',
+  manualMode: false,
+  unitLabel: 'm'
+});
+assert.strictEqual(wrAuto1.effectiveDisplay, '1025');
+assert.strictEqual(wrAuto1.differsFromAuto, false);
+
+const wrAuto2 = WellControlEngine.computeDerivedRiserLength({
+  waterDepth: '1100',
+  airGap: '25',
+  manualMode: false,
+  unitLabel: 'm'
+});
+assert.strictEqual(wrAuto2.effectiveDisplay, '1125');
+
+// 14.2 Manual override warning (> 10 m difference) vs small tolerance (<= 10 m)
+const wrManWarn = WellControlEngine.computeDerivedRiserLength({
+  waterDepth: '1100',
+  airGap: '25',
+  manualRiserLength: '500',
+  manualMode: true,
+  unitLabel: 'm'
+});
+assert.strictEqual(wrManWarn.differsFromAuto, true);
+assert.strictEqual(wrManWarn.warningMessage, 'Riser length differs from water depth + air gap');
+
+const wrManOk = WellControlEngine.computeDerivedRiserLength({
+  waterDepth: '1000',
+  airGap: '25',
+  manualRiserLength: '1035',
+  manualMode: true,
+  unitLabel: 'm'
+});
+assert.strictEqual(wrManOk.differsFromAuto, false, '10 m exact diff should not warn');
+
+// 14.3 With-Riser validation: waterDepth > 0, airGap >= 0, shoeMD > riserLength, holeMD > shoeMD
+const wrValOk = WellControlEngine.validateWellboreDepths({
+  holeTVD: '5000', holeMD: '5000', shoeTVD: '4599', shoeMD: '4599',
+  wellType: 'vertical', isWithRiser: true, waterDepth: '1000', airGap: '25', riserLength: '1025', requirePositive: true
+});
+assert.strictEqual(wrValOk.valid, true, 'Acceptance depths 5000/4599/1025 pass');
+
+const wrZeroWd = WellControlEngine.validateWellboreDepths({
+  holeTVD: '5000', holeMD: '5000', shoeTVD: '4599', shoeMD: '4599',
+  wellType: 'vertical', isWithRiser: true, waterDepth: '0', airGap: '25', riserLength: '25', requirePositive: true
+});
+assert.strictEqual(wrZeroWd.valid, false);
+assert.ok(wrZeroWd.byField.waterDepth, 'Rejects Water Depth = 0');
+
+const wrZeroAgOk = WellControlEngine.validateWellboreDepths({
+  holeTVD: '5000', holeMD: '5000', shoeTVD: '4599', shoeMD: '4599',
+  wellType: 'vertical', isWithRiser: true, waterDepth: '1000', airGap: '0', riserLength: '1000', requirePositive: true
+});
+assert.strictEqual(wrZeroAgOk.valid, true, 'Accepts Air Gap = 0');
+
+const wrShoeAboveBop = WellControlEngine.validateWellboreDepths({
+  holeTVD: '5000', holeMD: '5000', shoeTVD: '1025', shoeMD: '1025',
+  wellType: 'vertical', isWithRiser: true, waterDepth: '1000', airGap: '25', riserLength: '1025', requirePositive: true
+});
+assert.strictEqual(wrShoeAboveBop.valid, false);
+assert.ok(wrShoeAboveBop.byField.shoeMD.includes('BOP depth'), 'Blocks Shoe MD <= riserLength');
+
+const wrShoeEqHole = WellControlEngine.validateWellboreDepths({
+  holeTVD: '5000', holeMD: '5000', shoeTVD: '5000', shoeMD: '5000',
+  wellType: 'vertical', isWithRiser: true, waterDepth: '1000', airGap: '25', riserLength: '1025', requirePositive: true
+});
+assert.strictEqual(wrShoeEqHole.valid, false);
+assert.ok(wrShoeEqHole.byField.shoeMD.includes('greater than Shoe MD'), 'Blocks Hole MD <= Shoe MD in With Riser');
+
+// 14.4 Migration from legacy kill-sheet waterDepth_m / airGap_m + mismatched riserLength
+const legacyMismatch = WellControlEngine.migrateSubseaRiserInputs({
+  waterDepth_m: 1000,
+  airGap_m: 25,
+  riserLength: 500
+}, { unitSystem: 'bbl/m', isSubseaWithRiser: true });
+assert.strictEqual(legacyMismatch.waterDepth, 1000);
+assert.strictEqual(legacyMismatch.airGap, 25);
+assert.strictEqual(legacyMismatch.riserLength, 500);
+assert.strictEqual(legacyMismatch.riserLengthManual, true, 'Mismatched legacy riserLength flags manual override');
+
+const legacyMatch = WellControlEngine.migrateSubseaRiserInputs({
+  waterDepth_m: 1000,
+  airGap_m: 25,
+  riserLength: ''
+}, { unitSystem: 'bbl/m', isSubseaWithRiser: true });
+assert.strictEqual(legacyMatch.waterDepth, 1000);
+assert.strictEqual(legacyMatch.airGap, 25);
+assert.strictEqual(legacyMatch.riserLength, 1025);
+assert.strictEqual(legacyMatch.riserLengthManual, false);
+
+// 14.5 Kill sheet uses explicit airGap=0 without reverting to default 25 and supports shared waterDepth/airGap
+const ksZeroAg = WellControlEngine.calculateKillSheet({
+  rigType: 'SUBSEA_FLOATER', flowType: 'subsea',
+  holeTVD: 5000, shoeTVD: 4599, omw: 9.2, lotEmw: 12.0, krp: 23, clf: 140, sidp: 250, sicp: 222,
+  waterDepth: 1000, airGap: 0, riserLength: 1000, seawaterDensity: 8.55,
+  surfaceToBitStrokes: 2271, stringVolume: 267.06, annularVolume: 5265.82
+});
+assert.strictEqual(ksZeroAg.airGapM, 0, 'airGap=0 respected in Kill Sheet');
+assert.strictEqual(ksZeroAg.waterDepthM, 1000, 'waterDepth=1000 read in Kill Sheet');
+
+console.log('PASSED: Subsea With-Riser derivation, validation, migration & Kill Sheet parity verified!\n');
+
 console.log('====================================================');
 console.log('   ALL WELL CONTROL REGRESSION TESTS PASSED!        ');
 console.log('====================================================');
