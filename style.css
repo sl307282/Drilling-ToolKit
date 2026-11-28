@@ -7488,6 +7488,7 @@ body.dark .report-btn-done {
   background: var(--bg-subtle, rgba(255, 255, 255, 0.05));
 }
 
+#screen-surface-calculations .screen-body,
 #screen-subsea-calculations .screen-body {
   padding-bottom: calc(108px + env(safe-area-inset-bottom, 24px));
 }

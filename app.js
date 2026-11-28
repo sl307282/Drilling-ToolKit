@@ -891,6 +891,10 @@ window.loadHistoryItem = (id) => {
   if (!item) return;
 
   state.flowType = item.flowType;
+  if (item.rigType) {
+    state.rigType = item.rigType;
+    localStorage.setItem('rigType', item.rigType);
+  }
   state.selectedHoleSize = item.holeSize;
   if (item.flowType === 'subsea') {
     state.hasRiser = item.hasRiser !== undefined ? item.hasRiser : (item.sectionType === 'riserless' ? false : true);
@@ -7316,6 +7320,12 @@ function runCalculationsEngine() {
   let riserVolume = 0;
   let chokeVolume = 0;
   let annularVolBelowBop = 0;
+  let condVol = 0;
+  let casVol = 0;
+  let mudlineDepthM = 0;
+  let airGapM = 0;
+  let waterDepthM = 0;
+  let hasConductorSplit = false;
 
   if (state.flowType === 'surface') {
     // Open Hole interval: [Shoe MD, Hole MD]
@@ -7341,6 +7351,11 @@ function runCalculationsEngine() {
     const condCap = (ref.conductorAnnular !== undefined && ref.conductorAnnular !== null) ? ref.conductorAnnular : casDpCap;
 
     if (hasConductor && mudlineDepth > 0 && mudlineDepth < shoeMD) {
+      hasConductorSplit = true;
+      mudlineDepthM = mudlineDepth;
+      airGapM = toMeters(inputs.airGap || 0);
+      waterDepthM = toMeters(inputs.waterDepth || 0);
+
       // Conductor interval [0, mudlineDepth]
       const dcInCond = getIntersect(dcStart, dcEnd, 0, mudlineDepth);
       const dc2InCond = getIntersect(dc2Start, dc2End, 0, mudlineDepth);
@@ -7350,7 +7365,7 @@ function runCalculationsEngine() {
       const dp2InCond = getIntersect(dp2Start, dp2End, 0, mudlineDepth);
       const dpInCond = getIntersect(dpStart, dpEnd, 0, mudlineDepth);
 
-      const condVol = (dcInCond * condCap) + (dc2InCond * condCap) + (dc3InCond * condCap) +
+      condVol = (dcInCond * condCap) + (dc2InCond * condCap) + (dc3InCond * condCap) +
         (hwdpInCond * condCap) +
         (dp3InCond * condCap) + (dp2InCond * condCap) + (dpInCond * condCap);
 
@@ -7363,7 +7378,7 @@ function runCalculationsEngine() {
       const dp2InCas = getIntersect(dp2Start, dp2End, mudlineDepth, shoeMD);
       const dpInCas = getIntersect(dpStart, dpEnd, mudlineDepth, shoeMD);
 
-      const casVol = (dcInCas * casDcCap) + (dc2InCas * casDcCap2) + (dc3InCas * casDcCap3) +
+      casVol = (dcInCas * casDcCap) + (dc2InCas * casDcCap2) + (dc3InCas * casDcCap3) +
         (hwdpInCas * casHwdpCap) +
         (dp3InCas * casDpCap3) + (dp2InCas * casDpCap2) + (dpInCas * casDpCap);
 
@@ -7678,105 +7693,152 @@ function runCalculationsEngine() {
     return;
   }
 
-  // Convert results volumes to user's selected display unit (Liters vs Barrels)
-  const displayVol = (litersVal) => {
+  // Surface Stack (Land Rig & Jackup Rig): Card-wise layout reusing shared buildWcSegmentCardHtml
+  const poBbl = effectivePumpOutput > 0 ? (effectivePumpOutput / 158.987294928) : 0;
+  const volUnitLabel = isBbl ? 'bbl' : 'L';
+  const dUnitLbl = isBblFt ? 'ft' : 'm';
+
+  const fmtDepthVal = (metersVal) => {
+    const scaled = isBblFt ? (metersVal * 3.28084) : metersVal;
+    return Math.round(scaled * 100) / 100;
+  };
+  const fmtRange = (startM, endM) => (
+    (holeMD > 0 || endM > 0 || startM > 0)
+      ? `${fmtDepthVal(startM)} ${dUnitLbl} – ${fmtDepthVal(endM)} ${dUnitLbl}`
+      : '-'
+  );
+  const fmtSurfaceVol = (litersVal) => {
+    if (litersVal === undefined || litersVal === null || isNaN(litersVal) || litersVal <= 0) return '-';
     const converted = convertVolume(litersVal, unit);
-    const label = isBbl ? 'bbl' : 'L';
-    return `${converted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <span class="unit-lbl">${label}</span>`;
+    return converted.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+  const fmtStksVal = (stks) => ((!stks || stks <= 0) ? '-' : Math.round(stks).toLocaleString());
+  const fmtSurfTime = (stks) => formatWcTimeParts(stks, spm);
+
+  const lblVol = t('VOLUME', 'VOLUME');
+  const lblStks = t('STROKES', 'STROKES');
+  const lblTime = t('TIME', 'TIME');
+
+  const casedHoleVolLiters = Math.max(0, annularVolume - openHoleVolume);
+  const buildSegCard = ({ title, tag = '', isTotal = false, subtitle = '', volLiters = 0, stks = 0, vLabel = lblVol, sLabel = lblStks, tLabel = lblTime }) => {
+    const vStr = fmtSurfaceVol(volLiters);
+    const sStr = fmtStksVal(stks);
+    const tm = fmtSurfTime(stks);
+    return buildWcSegmentCardHtml({
+      title,
+      tag,
+      isTotal,
+      subtitle,
+      volLabel: vLabel,
+      volStr: vStr,
+      volUnit: vStr !== '-' ? volUnitLabel : '',
+      stksLabel: sLabel,
+      stksStr: sStr,
+      stksUnit: sStr !== '-' ? 'stks' : '',
+      timeLabel: tLabel,
+      timePrimary: tm.primary,
+      timeSecondary: tm.secondary
+    });
   };
 
-  // Render Result Cards HTML
+  const surfaceCards = [
+    buildSegCard({
+      title: t('String (Surface to Bit)', 'String (Surface to Bit)'),
+      tag: 'A',
+      subtitle: fmtRange(0, holeMD),
+      volLiters: stringVolume,
+      stks: surfaceToBitStrokes
+    }),
+    buildSegCard({
+      title: t('Open Hole Annulus (Bit to Shoe)', 'Open Hole Annulus (Bit to Shoe)'),
+      tag: 'B',
+      subtitle: (holeMD > 0 || shoeMD > 0) ? fmtRange(shoeMD, holeMD) : '-',
+      volLiters: openHoleVolume,
+      stks: bitToShoeStrokes
+    })
+  ];
+
+  if (hasConductorSplit) {
+    const casMudlineStrokes = effectivePumpOutput > 0 ? (casVol / effectivePumpOutput) : 0;
+    const condStrokes = effectivePumpOutput > 0 ? (condVol / effectivePumpOutput) : 0;
+    surfaceCards.push(
+      buildSegCard({
+        title: t('Casing Below Mudline (Mudline to Shoe)', 'Casing Below Mudline (Mudline to Shoe)'),
+        tag: 'C₁',
+        subtitle: fmtRange(mudlineDepthM, shoeMD),
+        volLiters: casVol,
+        stks: casMudlineStrokes
+      }),
+      buildSegCard({
+        title: t('Surface Conductor Annulus (RKB to Mudline)', 'Surface Conductor Annulus (RKB to Mudline)'),
+        tag: 'C₂',
+        subtitle: `${fmtRange(0, mudlineDepthM)} &bull; ${t('Air Gap', 'Air Gap')} ${fmtDepthVal(airGapM)} ${dUnitLbl} + ${t('Water Depth', 'Water Depth')} ${fmtDepthVal(waterDepthM)} ${dUnitLbl}`,
+        volLiters: condVol,
+        stks: condStrokes
+      })
+    );
+  }
+
+  surfaceCards.push(
+    buildSegCard({
+      title: t('Cased Hole Annulus (Shoe to Surface)', 'Cased Hole Annulus (Shoe to Surface)'),
+      tag: 'C',
+      subtitle: shoeMD > 0
+        ? (hasConductorSplit ? `${fmtRange(0, shoeMD)} &bull; C₁ + C₂` : fmtRange(0, shoeMD))
+        : '-',
+      volLiters: casedHoleVolLiters,
+      stks: shoeToSurfaceStrokes
+    }),
+    buildSegCard({
+      title: t('Total Annulus (Bottoms-Up)', 'Total Annulus (Bottoms-Up)'),
+      tag: 'B + C',
+      subtitle: fmtRange(0, holeMD),
+      volLiters: annularVolume,
+      stks: bottomsUpStrokes
+    }),
+    buildSegCard({
+      title: t('Total System / Total Cycle', 'Total System / Total Cycle'),
+      tag: 'A + Total Annulus',
+      isTotal: true,
+      subtitle: `${t('Full Circulation', 'Full Circulation')} &bull; (A + Total Annulus)`,
+      volLiters: totalSystemVolume,
+      stks: totalCycleStrokes,
+      vLabel: t('TOTAL VOLUME', 'TOTAL VOLUME'),
+      sLabel: t('TOTAL STROKES', 'TOTAL STROKES'),
+      tLabel: t('TOTAL TIME', 'TOTAL TIME')
+    })
+  );
+
+  const pumpOutDisplay = isBbl
+    ? (poBbl > 0 ? `${poBbl.toFixed(4)} bbl/stk` : '-')
+    : (effectivePumpOutput > 0 ? `${effectivePumpOutput.toFixed(2)} L/stk` : '-');
+
   resultsWrapper.innerHTML = `
-    <div class="result-card">
-      <span class="result-label">${t('String Volume', 'String Volume')}</span>
-      <span class="result-value">${displayVol(stringVolume)}</span>
-    </div>
-
-    <div class="result-card">
-      <span class="result-label">${t('Open Hole Volume', 'Open Hole Volume')}</span>
-      <span class="result-value">${displayVol(openHoleVolume)}</span>
-    </div>
-
-    <div class="result-card">
-      <span class="result-label">${t('Annular Volume', 'Annular Volume')}</span>
-      <span class="result-value">${displayVol(annularVolume)}</span>
-      ${(state.flowType === 'subsea' && state.hasRiser !== false && state.sectionType !== 'riserless') ? `
-        <span style="font-size:0.75rem; color:var(--text-secondary); margin-top:2px;">
-          ${t('Below BOP', 'Below BOP')}: ${convertVolume(annularVolBelowBop, unit).toFixed(1)} ${isBbl ? 'bbl' : 'L'} | 
-          ${inputs.bopStatus === 'open' ? `${t('Riser', 'Riser')}: ${convertVolume(riserVolume, unit).toFixed(1)}` : `${t('Choke', 'Choke')}: ${convertVolume(chokeVolume, unit).toFixed(1)}`} ${isBbl ? 'bbl' : 'L'}
+    <div class="subsea-calc-results" style="grid-column: span 2; display: flex; flex-direction: column; gap: 14px; padding-bottom: 4px;">
+      <div class="content-card wc-pump-summary-strip">
+        <span class="wc-pump-summary-item">
+          ${t('Pump Output', 'Pump Output')}: <strong>${pumpOutDisplay}</strong>
         </span>
-      ` : ''}
-    </div>
+        <span class="wc-pump-summary-item">
+          ${t('Pump Rate', 'Pump Rate')}: <strong>${spm > 0 ? `${spm} SPM` : '-'}</strong>
+        </span>
+      </div>
 
-    <div class="result-card">
-      <span class="result-label">${t('Total System Volume', 'Total System Volume')}</span>
-      <span class="result-value">${displayVol(totalSystemVolume)}</span>
-    </div>
+      <div class="wc-section-header-title">
+        ${t('Volume, Strokes & Circulation Time', 'Volume, Strokes & Circulation Time')}
+      </div>
 
-    <div class="result-card" style="border-left: 4px solid var(--accent-color);">
-      <span class="result-label">${t('Surface to Bit Strokes', 'Surface to Bit Strokes')}</span>
-      <span class="result-value">${Math.round(surfaceToBitStrokes).toLocaleString()} <span class="unit-lbl">strokes</span></span>
-      <span style="font-size:0.75rem; color:var(--text-secondary); margin-top:2px;">
-        ${t('Time at', 'Time at')} ${spm} SPM: ${fmtTime(surfaceToBitStrokes)}
-      </span>
-    </div>
+      <div class="wc-seg-cards-wrap">
+        ${surfaceCards.join('')}
+      </div>
 
-    <div class="result-card" style="border-left: 4px solid var(--accent-color);">
-      <span class="result-label">${t('Bit to Shoe Strokes', 'Bit to Shoe Strokes')}</span>
-      <span class="result-value">${Math.round(bitToShoeStrokes).toLocaleString()} <span class="unit-lbl">strokes</span></span>
-      <span style="font-size:0.75rem; color:var(--text-secondary); margin-top:2px;">
-        ${t('Time at', 'Time at')} ${spm} SPM: ${fmtTime(bitToShoeStrokes)}
-      </span>
-    </div>
-
-    <div class="result-card" style="border-left: 4px solid var(--accent-color);">
-      <span class="result-label">${t('Bottoms-Up (Annulus)', 'Bottoms-Up (Annulus)')}</span>
-      <span class="result-value">${Math.round(bottomsUpStrokes).toLocaleString()} <span class="unit-lbl">strokes</span></span>
-      <span style="font-size:0.75rem; color:var(--text-secondary); margin-top:2px;">
-        ${t('Time / Lag at', 'Time / Lag at')} ${spm} SPM: ${fmtTime(bottomsUpStrokes)}
-      </span>
-    </div>
-
-    ${state.flowType === 'surface' ? `
-    <div class="result-card" style="border-left: 4px solid var(--accent-color);">
-      <span class="result-label">${t('Shoe to Surface Strokes', 'Shoe to Surface Strokes')}</span>
-      <span class="result-value">${Math.round(shoeToSurfaceStrokes).toLocaleString()} <span class="unit-lbl">strokes</span></span>
-      <span style="font-size:0.75rem; color:var(--text-secondary); margin-top:2px;">
-        ${t('Time at', 'Time at')} ${spm} SPM: ${fmtTime(shoeToSurfaceStrokes)}
-      </span>
-    </div>
-    ` : ''}
-
-    ${(state.flowType === 'subsea' && state.hasRiser !== false && state.sectionType !== 'riserless') ? `
-    <div class="result-card" style="border-left: 4px solid var(--accent-color);">
-      <span class="result-label">${t('Bit to Subsea BOP Strokes', 'Bit to Subsea BOP Strokes')}</span>
-      <span class="result-value">${Math.round(strokesToBop).toLocaleString()} <span class="unit-lbl">strokes</span></span>
-      <span style="font-size:0.75rem; color:var(--text-secondary); margin-top:2px;">
-        ${t('Time at', 'Time at')} ${spm} SPM: ${fmtTime(strokesToBop)}
-      </span>
-    </div>
-
-    <div class="result-card" style="border-left: 4px solid var(--accent-color);">
-      <span class="result-label">${t('Choke / Kill Line Volume', 'Choke / Kill Line Volume')}</span>
-      <span class="result-value">${displayVol(chokeLineVolLiters)}</span>
-      <span style="font-size:0.75rem; color:var(--text-secondary); margin-top:2px;">
-        ${Math.round(chokeLineStrokes).toLocaleString()} ${t('strokes', 'strokes')} (${fmtTime(chokeLineStrokes)})
-      </span>
-    </div>
-    ` : ''}
-
-    <div class="result-card" style="border-left: 4px solid var(--accent-color); grid-column: span 2;">
-      <span class="result-label">${t('Total Cycle Strokes', 'Total Cycle Strokes')}</span>
-      <span class="result-value">${Math.round(totalCycleStrokes).toLocaleString()} <span class="unit-lbl">strokes</span></span>
-      <span style="font-size:0.75rem; color:var(--text-secondary); margin-top:2px;">
-        ${t('Time at', 'Time at')} ${spm} SPM: ${fmtTime(totalCycleStrokes)}
-      </span>
-    </div>
-
-    <div class="wc-footer-advisory" style="grid-column: span 2;" data-i18n="Advisory only. Follow your well control manual.">
-      ${t('Advisory only. Follow your well control manual.', 'Advisory only. Follow your well control manual.')}
+      <div class="wc-footer-advisory" data-i18n="Advisory only. Follow your well control manual.">
+        ${t('Advisory only. Follow your well control manual.', 'Advisory only. Follow your well control manual.')}
+      </div>
     </div>
   `;
+
+  fitWcMetricValues(resultsWrapper);
 }
 
 // ==========================================
