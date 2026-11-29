@@ -81,6 +81,22 @@
   }
 
   /**
+   * Determine whether a Surface Stack run represents top-hole spud drilling with no BOP / casing shoe.
+   * Treated as top-hole spud when either shoeTVD or shoeMD is 0 (or blank/missing).
+   */
+  function isTopHoleSpud({ flowType = 'surface', shoeTVD, shoeMD } = {}) {
+    if (flowType === 'subsea') return false;
+    const toZeroNum = (v) => {
+      if (v === undefined || v === null || String(v).trim() === '') return 0;
+      const n = Number(String(v).replace(',', '.'));
+      return Number.isFinite(n) ? n : 0;
+    };
+    const shoeTvd = toZeroNum(shoeTVD);
+    const shoeMd = toZeroNum(shoeMD);
+    return Number(shoeTvd) === 0 || Number(shoeMd) === 0;
+  }
+
+  /**
    * Helper: overlap between segment [pStart, pEnd] and interval [sStart, sEnd]
    */
   function getIntersect(pStart, pEnd, sStart, sEnd) {
@@ -2245,6 +2261,7 @@
     getIntersect,
     isZeroShoeAllowedHole,
     isRiserlessSpudHole,
+    isTopHoleSpud,
     roundKmw,
     calculateVolumesAndStrokes,
     calculateMarineSegmentVolumes,

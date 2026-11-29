@@ -487,9 +487,25 @@ const navigateTo = (screenId) => {
   const current = state.currentScreen;
   if (current === screenId && screenId !== 'drilling-calc' && screenId !== 'drilling-guide' && screenId !== 'drilling-guide-detail') return;
 
-  // Block Kill Data Sheet in riserless mode
+  // Block Kill Data Sheet in riserless mode or Surface Stack top-hole spud drilling (Shoe = 0 / no BOP)
   if (screenId === 'kill-data-sheet' && state.flowType === 'subsea' && state.hasRiser === false) {
     showToast(t("Kill Data Sheet is not available in riserless mode.", "Kill Data Sheet is not available in riserless mode."));
+    return;
+  }
+  if (
+    screenId === 'kill-data-sheet' &&
+    state.flowType === 'surface' &&
+    state.calcInputs &&
+    state.calcInputs.hasRun &&
+    typeof WellControlEngine !== 'undefined' &&
+    typeof WellControlEngine.isTopHoleSpud === 'function' &&
+    WellControlEngine.isTopHoleSpud({
+      flowType: 'surface',
+      shoeTVD: state.calcInputs.shoeTVD,
+      shoeMD: state.calcInputs.shoeMD
+    })
+  ) {
+    showToast(t("Kill Data Sheet is not available without casing & BOP.", "Kill Data Sheet is not available without casing & BOP."));
     return;
   }
 
@@ -6157,15 +6173,20 @@ function renderCalculations() {
   if (state.calcInputs.killSICP === undefined) state.calcInputs.killSICP = defaultSICP;
   if (state.calcInputs.killSCR === undefined) state.calcInputs.killSCR = defaultSCR;
 
-  // Kill Sheet Button Section (not shown in riserless mode)
+  // Kill Sheet Button Section (not shown in riserless mode or Surface top-hole spud mode with Shoe = 0 / blank)
   const isRiserless = isRiserlessSubsea;
+  const initShoeTvdVal = (state.calcInputs.shoeTVD !== undefined && state.calcInputs.shoeTVD !== null && state.calcInputs.shoeTVD !== '') ? state.calcInputs.shoeTVD : defaultShoe;
+  const initShoeMdVal = (state.calcInputs.shoeMD !== undefined && state.calcInputs.shoeMD !== null && state.calcInputs.shoeMD !== '') ? state.calcInputs.shoeMD : defaultShoe;
+  const initTopHoleSpud = (typeof WellControlEngine !== 'undefined' && typeof WellControlEngine.isTopHoleSpud === 'function')
+    ? WellControlEngine.isTopHoleSpud({ flowType: currentFlowType, shoeTVD: initShoeTvdVal, shoeMD: initShoeMdVal })
+    : false;
   if (!isRiserless) {
     const killSheetBtnCard = document.createElement('div');
     killSheetBtnCard.id = 'kill-sheet-btn-card';
     killSheetBtnCard.className = 'content-card compact-card';
     killSheetBtnCard.style.marginTop = '20px';
     killSheetBtnCard.style.borderTop = '4px solid var(--accent-color)';
-    killSheetBtnCard.style.display = showResults ? 'block' : 'none';
+    killSheetBtnCard.style.display = (showResults && !initTopHoleSpud) ? 'block' : 'none';
 
     killSheetBtnCard.innerHTML = `
       <h3 style="font-size:0.95rem; margin-bottom:12px; font-weight:600; color:var(--text-primary);">Well Control Kill Sheet</h3>
@@ -7288,9 +7309,7 @@ function renderCalculations() {
           state.calcInputs.hasRun = true;
           localStorage.setItem('calcInputs', JSON.stringify(state.calcInputs));
           container.querySelector('#' + 'results-dashboard-wrapper').style.display = 'grid';
-          const ksCard = container.querySelector('#' + 'kill-sheet-btn-card');
-          if (ksCard) ksCard.style.display = 'block';
-          
+
           runCalculationsEngine();
           saveCalculationToHistory('dashboard');
           
@@ -7505,6 +7524,19 @@ function runCalculationsEngine() {
   const holeTVD = toMeters(inputs.holeTVD || 0);
   const shoeMD = toMeters(inputs.shoeMD || 0);
   const shoeTVD = toMeters(inputs.shoeTVD || 0);
+
+  // Sync Kill Data Sheet card & BOP toggle visibility with top-hole spud state (Surface Stack with Shoe TVD/MD = 0)
+  const isSurfaceTopHoleSpud = (typeof WellControlEngine !== 'undefined' && typeof WellControlEngine.isTopHoleSpud === 'function')
+    ? WellControlEngine.isTopHoleSpud({ flowType: state.flowType || 'surface', shoeTVD: inputs.shoeTVD, shoeMD: inputs.shoeMD })
+    : false;
+  const ksCardSync = activeContainer.querySelector('#kill-sheet-btn-card') || document.getElementById('kill-sheet-btn-card');
+  if (ksCardSync) {
+    ksCardSync.style.display = (!isRiserless && inputs.hasRun && !isSurfaceTopHoleSpud) ? 'block' : 'none';
+  }
+  const bopToggleWrapSync = activeContainer.querySelector('.bop-toggle-container');
+  if (bopToggleWrapSync) {
+    bopToggleWrapSync.style.display = isSurfaceTopHoleSpud ? 'none' : '';
+  }
   const dcLength = toMeters(activeEngineComponents.dcLength || 0);
   const dcLength2 = toMeters(activeEngineComponents.dcLength2 || 0);
   const dcLength3 = toMeters(activeEngineComponents.dcLength3 || 0);
@@ -8338,6 +8370,22 @@ function runCalculationsEngine() {
     ? (poBbl > 0 ? `${poBbl.toFixed(4)} bbl/stk` : '-')
     : (effectivePumpOutput > 0 ? `${effectivePumpOutput.toFixed(2)} L/stk` : '-');
 
+  const topHoleSpudBannerHtml = isSurfaceTopHoleSpud ? `
+      <div id="wc-top-hole-spud-banner" class="wc-spud-advisory-banner" role="status">
+        <div class="wc-spud-advisory-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="12" y1="16" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12.01" y2="8"></line>
+          </svg>
+        </div>
+        <div class="wc-spud-advisory-content">
+          <div class="wc-spud-advisory-title">${t('Top-Hole Spud Drilling (No BOP Installed)', 'Top-Hole Spud Drilling (No BOP Installed)')}</div>
+          <div class="wc-spud-advisory-subtitle">${t('No surface casing shoe or BOP stack is installed yet. Kill Data Sheet is disabled until casing is set and BOP is nippled up.', 'No surface casing shoe or BOP stack is installed yet. Kill Data Sheet is disabled until casing is set and BOP is nippled up.')}</div>
+        </div>
+      </div>
+  ` : '';
+
   resultsWrapper.innerHTML = `
     <div class="subsea-calc-results" style="grid-column: span 2; display: flex; flex-direction: column; gap: 14px; padding-bottom: 4px;">
       <div class="content-card wc-pump-summary-strip">
@@ -8356,6 +8404,8 @@ function runCalculationsEngine() {
       <div class="wc-seg-cards-wrap">
         ${surfaceCards.join('')}
       </div>
+
+      ${topHoleSpudBannerHtml}
 
       <div class="wc-footer-advisory" data-i18n="Advisory only. Follow your well control manual.">
         ${t('Advisory only. Follow your well control manual.', 'Advisory only. Follow your well control manual.')}
@@ -8474,13 +8524,12 @@ function renderKillDataSheet() {
   const airGap_m = hasValidAirGap ? (isBblFt ? (agRawNum / 3.28084) : agRawNum) : 0;
   const riserLength_m = hasValidRiserLength ? (isBblFt ? (rlRawNum / 3.28084) : rlRawNum) : 0;
 
-  const kdZeroShoeAllowed = typeof WellControlEngine !== 'undefined' && WellControlEngine.isZeroShoeAllowedHole({
-    flowType: state.flowType || 'surface',
-    rigType,
-    isRiserless: false,
-    holeSize: state.selectedHoleSize || state.customHoleSize || 0
+  const isKdTopHoleSpud = isSurface && typeof WellControlEngine !== 'undefined' && typeof WellControlEngine.isTopHoleSpud === 'function' && WellControlEngine.isTopHoleSpud({
+    flowType: 'surface',
+    shoeTVD: state.calcInputs.shoeTVD,
+    shoeMD: state.calcInputs.shoeMD
   });
-  const hasCalculatedHoleData = !!state.calcInputs.hasRun && holeTVD_m > 0 && (kdZeroShoeAllowed ? shoeTVD_m >= 0 : shoeTVD_m > 0) && strokes > 0 && totalSystemVolBbl > 0;
+  const hasCalculatedHoleData = !!state.calcInputs.hasRun && !isKdTopHoleSpud && holeTVD_m > 0 && shoeTVD_m > 0 && shoeMD_m > 0 && strokes > 0 && totalSystemVolBbl > 0;
   const hasValidSubseaData = !isWithRiser || (hasValidWaterDepth && hasValidAirGap && hasValidRiserLength);
   const missingPrereqs = !hasCalculatedHoleData || !hasValidSubseaData;
 

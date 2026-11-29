@@ -1667,6 +1667,15 @@ assert.strictEqual(jackup36ElevRes.shoeToSurfaceStrokes, 0);
 assert.ok(Math.abs(jackup36ElevRes.bottomsUpStrokes - 3662.5) < 1e-6);
 assert.ok(Number.isFinite(jackup36ElevRes.totalCycleStrokes) && jackup36ElevRes.totalCycleStrokes > 0);
 
+// 18.4 Top-Hole Spud Kill Sheet / BOP visibility predicate (Surface Stack)
+assert.strictEqual(typeof WellControlEngine.isTopHoleSpud, 'function', 'isTopHoleSpud exported');
+assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'surface', shoeTVD: '0', shoeMD: '0' }), true, '0/0 is top-hole spud');
+assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'surface', shoeTVD: '', shoeMD: '' }), true, 'blank/blank is top-hole spud');
+assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'surface', shoeTVD: '200', shoeMD: '0' }), true, '200/0 is top-hole spud');
+assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'surface', shoeTVD: '0', shoeMD: '200' }), true, '0/200 is top-hole spud');
+assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'surface', shoeTVD: '200', shoeMD: '200' }), false, '200/200 shows Kill Sheet');
+assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'subsea', shoeTVD: '0', shoeMD: '0' }), false, 'Subsea handled by riserless/with-riser flags');
+
 console.log('PASSED: Surface Stack top-hole zero-shoe (Land > 20" & Jackup > 30") verified!\n');
 
 console.log('====================================================');
