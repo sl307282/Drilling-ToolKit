@@ -57,8 +57,27 @@
   const FT_TO_M = 1 / M_TO_FT;
   const FACTOR_US = CFG.PRESSURE_FACTOR_US || 0.052;
 
+  /**
+   * Shared predicate: determines whether top-hole / spud zero-shoe mode (Shoe = 0 or blank) is allowed.
+   * - Subsea Riserless: Hole Size > 30" (42", 36", Custom > 30")
+   * - Surface Stack Jackup Rig: Hole Size > 30" (36", 42", Custom > 30")
+   * - Surface Stack Land Rig: Hole Size > 20" (26", 36", Custom > 20")
+   */
+  function isZeroShoeAllowedHole({ flowType = '', rigType = '', isRiserless = false, holeSize = 0 } = {}) {
+    const hSize = parseFloat(holeSize) || 0;
+    if (hSize <= 0) return false;
+    if (flowType === 'subsea' || isRiserless) {
+      return !!isRiserless && hSize > 30;
+    }
+    const rt = String(rigType || 'LAND').toUpperCase();
+    if (rt === 'JACKUP') {
+      return hSize > 30;
+    }
+    return hSize > 20;
+  }
+
   function isRiserlessSpudHole(isRiserless, holeSize) {
-    return !!isRiserless && (parseFloat(holeSize) || 0) > 30;
+    return isZeroShoeAllowedHole({ flowType: 'subsea', isRiserless, holeSize });
   }
 
   /**
@@ -242,14 +261,29 @@
     const dpEnd = dp2Start;
     const dpStart = 0;
 
-    // Open Hole interval: [shoeMD, holeMD]
-    const dcInOH = getIntersect(dcStart, dcEnd, shoeMD, holeMD);
-    const dc2InOH = getIntersect(dc2Start, dc2End, shoeMD, holeMD);
-    const dc3InOH = getIntersect(dc3Start, dc3End, shoeMD, holeMD);
-    const hwdpInOH = getIntersect(hwdpStart, hwdpEnd, shoeMD, holeMD);
-    const dp3InOH = getIntersect(dp3Start, dp3End, shoeMD, holeMD);
-    const dp2InOH = getIntersect(dp2Start, dp2End, shoeMD, holeMD);
-    const dpInOH = getIntersect(dpStart, dpEnd, shoeMD, holeMD);
+    // Zero-shoe spud/top-hole check (> 20" Land, > 30" Jackup/Subsea Riserless when Shoe MD === 0)
+    const zeroShoeMode = (!Number.isFinite(shoeMD) || shoeMD <= 0) && isZeroShoeAllowedHole({
+      flowType,
+      rigType,
+      isRiserless,
+      holeSize: holeOD
+    });
+    const jackupSeabedElev = (flowType === 'surface' && String(rigType).toUpperCase() === 'JACKUP')
+      ? (waterDepth + airGap)
+      : 0;
+    const subSeabedDepth = parseFloat(inputs.seabedDepth !== undefined ? inputs.seabedDepth : ((parseFloat(inputs.airGap) || 0) + (parseFloat(inputs.waterDepth) || 0))) || 0;
+    const ohTop = zeroShoeMode
+      ? (flowType === 'surface' ? (jackupSeabedElev > 0 ? Math.min(holeMD, jackupSeabedElev) : 0) : Math.min(holeMD, subSeabedDepth))
+      : shoeMD;
+
+    // Open Hole interval: [ohTop, holeMD]
+    const dcInOH = getIntersect(dcStart, dcEnd, ohTop, holeMD);
+    const dc2InOH = getIntersect(dc2Start, dc2End, ohTop, holeMD);
+    const dc3InOH = getIntersect(dc3Start, dc3End, ohTop, holeMD);
+    const hwdpInOH = getIntersect(hwdpStart, hwdpEnd, ohTop, holeMD);
+    const dp3InOH = getIntersect(dp3Start, dp3End, ohTop, holeMD);
+    const dp2InOH = getIntersect(dp2Start, dp2End, ohTop, holeMD);
+    const dpInOH = getIntersect(dpStart, dpEnd, ohTop, holeMD);
 
     const openHoleVolume = (dcInOH * ohDcCap) + (dc2InOH * ohDcCap2) + (dc3InOH * ohDcCap3) +
       (hwdpInOH * ohHwdpCap) +
@@ -262,40 +296,44 @@
     let annularVolume = 0;
 
     if (flowType === 'surface') {
-      // Surface casing interval: [0, shoeMD]
-      const dcInCas = getIntersect(dcStart, dcEnd, 0, shoeMD);
-      const dc2InCas = getIntersect(dc2Start, dc2End, 0, shoeMD);
-      const dc3InCas = getIntersect(dc3Start, dc3End, 0, shoeMD);
-      const hwdpInCas = getIntersect(hwdpStart, hwdpEnd, 0, shoeMD);
-      const dp3InCas = getIntersect(dp3Start, dp3End, 0, shoeMD);
-      const dp2InCas = getIntersect(dp2Start, dp2End, 0, shoeMD);
-      const dpInCas = getIntersect(dpStart, dpEnd, 0, shoeMD);
+      // Surface casing interval: [0, shoeMD] (0 when zeroShoeMode)
+      if (!zeroShoeMode) {
+        const dcInCas = getIntersect(dcStart, dcEnd, 0, shoeMD);
+        const dc2InCas = getIntersect(dc2Start, dc2End, 0, shoeMD);
+        const dc3InCas = getIntersect(dc3Start, dc3End, 0, shoeMD);
+        const hwdpInCas = getIntersect(hwdpStart, hwdpEnd, 0, shoeMD);
+        const dp3InCas = getIntersect(dp3Start, dp3End, 0, shoeMD);
+        const dp2InCas = getIntersect(dp2Start, dp2End, 0, shoeMD);
+        const dpInCas = getIntersect(dpStart, dpEnd, 0, shoeMD);
 
-      casingAnnularVolume = (dcInCas * casDcCap) + (dc2InCas * casDcCap2) + (dc3InCas * casDcCap3) +
-        (hwdpInCas * casHwdpCap) +
-        (dp3InCas * casDpCap3) + (dp2InCas * casDpCap2) + (dpInCas * casDpCap);
+        casingAnnularVolume = (dcInCas * casDcCap) + (dc2InCas * casDcCap2) + (dc3InCas * casDcCap3) +
+          (hwdpInCas * casHwdpCap) +
+          (dp3InCas * casDpCap3) + (dp2InCas * casDpCap2) + (dpInCas * casDpCap);
+      }
 
       annularVolume = openHoleVolume + casingAnnularVolume;
       annularVolBelowBop = annularVolume;
       riserVolume = 0;
       chokeVolume = 0;
     } else if (!hasRiser) {
-      // Subsea Riserless: Casing interval is [seabedDepth, shoeMD]
-      const seabedDepth = parseFloat(inputs.seabedDepth !== undefined ? inputs.seabedDepth : ((parseFloat(inputs.airGap) || 0) + (parseFloat(inputs.waterDepth) || 0))) || 0;
-      const cStart = seabedDepth;
-      const cEnd = Math.max(seabedDepth, shoeMD);
+      // Subsea Riserless: Casing interval is [seabedDepth, shoeMD] (0 when zeroShoeMode)
+      if (!zeroShoeMode) {
+        const seabedDepth = subSeabedDepth;
+        const cStart = seabedDepth;
+        const cEnd = Math.max(seabedDepth, shoeMD);
 
-      const dcInCas = getIntersect(dcStart, dcEnd, cStart, cEnd);
-      const dc2InCas = getIntersect(dc2Start, dc2End, cStart, cEnd);
-      const dc3InCas = getIntersect(dc3Start, dc3End, cStart, cEnd);
-      const hwdpInCas = getIntersect(hwdpStart, hwdpEnd, cStart, cEnd);
-      const dp3InCas = getIntersect(dp3Start, dp3End, cStart, cEnd);
-      const dp2InCas = getIntersect(dp2Start, dp2End, cStart, cEnd);
-      const dpInCas = getIntersect(dpStart, dpEnd, cStart, cEnd);
+        const dcInCas = getIntersect(dcStart, dcEnd, cStart, cEnd);
+        const dc2InCas = getIntersect(dc2Start, dc2End, cStart, cEnd);
+        const dc3InCas = getIntersect(dc3Start, dc3End, cStart, cEnd);
+        const hwdpInCas = getIntersect(hwdpStart, hwdpEnd, cStart, cEnd);
+        const dp3InCas = getIntersect(dp3Start, dp3End, cStart, cEnd);
+        const dp2InCas = getIntersect(dp2Start, dp2End, cStart, cEnd);
+        const dpInCas = getIntersect(dpStart, dpEnd, cStart, cEnd);
 
-      casingAnnularVolume = (dcInCas * casDcCap) + (dc2InCas * casDcCap2) + (dc3InCas * casDcCap3) +
-        (hwdpInCas * casHwdpCap) +
-        (dp3InCas * casDpCap3) + (dp2InCas * casDpCap2) + (dpInCas * casDpCap);
+        casingAnnularVolume = (dcInCas * casDcCap) + (dc2InCas * casDcCap2) + (dc3InCas * casDcCap3) +
+          (hwdpInCas * casHwdpCap) +
+          (dp3InCas * casDpCap3) + (dp2InCas * casDpCap2) + (dpInCas * casDpCap);
+      }
 
       annularVolume = openHoleVolume + casingAnnularVolume;
       annularVolBelowBop = annularVolume;
@@ -1780,6 +1818,8 @@
     shoeTVD,
     shoeMD,
     wellType = 'vertical',
+    flowType = '',
+    rigType = '',
     isRiserless = false,
     isWithRiser = false,
     holeSize = 0,
@@ -1825,29 +1865,35 @@
     const hMD = parseCleanDepthNum(holeMD);
     const sTVD = parseCleanDepthNum(shoeTVD);
     const sMD = parseCleanDepthNum(shoeMD);
-    const isRiserlessSpud = isRiserlessSpudHole(isRiserless, holeSize);
+    const effectiveFlow = (isRiserless || isWithRiser) ? 'subsea' : (flowType || 'surface');
+    const allowZeroShoe = isZeroShoeAllowedHole({
+      flowType: effectiveFlow,
+      rigType: rigType || (effectiveFlow === 'surface' ? 'LAND' : 'SUBSEA_FLOATER'),
+      isRiserless,
+      holeSize
+    });
     const sTvdZeroOrBlank = !Number.isFinite(sTVD) || sTVD === 0;
     const sMdZeroOrBlank = !Number.isFinite(sMD) || sMD === 0;
-    const bypassSpudShoeRequirement = isRiserlessSpud && sTvdZeroOrBlank && sMdZeroOrBlank;
+    const bypassZeroShoeRequirement = allowZeroShoe && sTvdZeroOrBlank && sMdZeroOrBlank;
 
     if (requirePositive) {
       if (!Number.isFinite(hTVD) || hTVD <= 0) addErr('holeTVD', 'Hole TVD must be greater than 0');
       if (!Number.isFinite(hMD) || hMD <= 0) addErr('holeMD', 'Hole MD must be greater than 0');
-      if (!bypassSpudShoeRequirement) {
+      if (!bypassZeroShoeRequirement) {
         if (!Number.isFinite(sTVD) || sTVD <= 0) addErr('shoeTVD', 'Shoe TVD must be greater than 0');
         if (!Number.isFinite(sMD) || sMD <= 0) addErr('shoeMD', 'Shoe MD must be greater than 0');
       }
     }
 
     // Rule 1: Shoe TVD <= Hole TVD
-    if (Number.isFinite(sTVD) && !(isRiserlessSpud && sTVD === 0) && (!Number.isFinite(hTVD) || hTVD <= 0)) {
+    if (Number.isFinite(sTVD) && !(allowZeroShoe && sTVD === 0) && (!Number.isFinite(hTVD) || hTVD <= 0)) {
       addErr('shoeTVD', 'Enter Hole TVD first');
     } else if (Number.isFinite(sTVD) && Number.isFinite(hTVD) && hTVD > 0 && sTVD > hTVD) {
       addErr('shoeTVD', `Shoe TVD cannot be greater than Hole TVD (${fmtCleanDepthVal(hTVD)}${u})`);
     }
 
     // Rule 2: Shoe MD <= Hole MD (strictly Shoe MD < Hole MD in With Riser mode)
-    if (Number.isFinite(sMD) && !(isRiserlessSpud && sMD === 0) && (!Number.isFinite(hMD) || hMD <= 0)) {
+    if (Number.isFinite(sMD) && !(allowZeroShoe && sMD === 0) && (!Number.isFinite(hMD) || hMD <= 0)) {
       addErr('shoeMD', wellType === 'vertical' ? 'Enter Hole TVD first' : 'Enter Hole MD first');
     } else if (Number.isFinite(sMD) && Number.isFinite(hMD) && hMD > 0) {
       if (isWithRiser && sMD >= hMD) {
@@ -1874,7 +1920,7 @@
         if (Number.isFinite(hMD) && hMD > 0 && sb >= hMD) {
           addErr('seabedDepth', 'Seabed depth must be less than Hole MD');
         }
-        if (!bypassSpudShoeRequirement && Number.isFinite(sMD) && sMD > 0 && sb >= sMD) {
+        if (!bypassZeroShoeRequirement && Number.isFinite(sMD) && sMD > 0 && sb >= sMD) {
           addErr('shoeMD', 'Shoe is above the seabed');
         }
       }
@@ -2197,6 +2243,7 @@
 
   return {
     getIntersect,
+    isZeroShoeAllowedHole,
     isRiserlessSpudHole,
     roundKmw,
     calculateVolumesAndStrokes,
