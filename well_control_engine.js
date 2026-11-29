@@ -57,6 +57,10 @@
   const FT_TO_M = 1 / M_TO_FT;
   const FACTOR_US = CFG.PRESSURE_FACTOR_US || 0.052;
 
+  function isRiserlessSpudHole(isRiserless, holeSize) {
+    return !!isRiserless && (parseFloat(holeSize) || 0) > 30;
+  }
+
   /**
    * Helper: overlap between segment [pStart, pEnd] and interval [sStart, sEnd]
    */
@@ -1217,15 +1221,17 @@
     // Helper: segment overlap
     const overlap = (p1, p2, i1, i2) => Math.max(0, Math.min(p2, i2) - Math.max(p1, i1));
 
-    // 2. Open Hole Interval: [shoeMD, holeMD]
-    const ohLen = Math.max(0, holeMD - shoeMD);
-    const dcInOH = overlap(dcStart, dcEnd, shoeMD, holeMD);
-    const dc2InOH = overlap(dc2Start, dc2End, shoeMD, holeMD);
-    const dc3InOH = overlap(dc3Start, dc3End, shoeMD, holeMD);
-    const hwdpInOH = overlap(hwdpStart, hwdpEnd, shoeMD, holeMD);
-    const dp3InOH = overlap(dp3Start, dp3End, shoeMD, holeMD);
-    const dp2InOH = overlap(dp2Start, dp2End, shoeMD, holeMD);
-    const dpInOH = overlap(dpStart, dpEnd, shoeMD, holeMD);
+    // 2. Open Hole Interval: [seabedDepth, holeMD] when spud (>30" riserless & Shoe MD = 0), else [shoeMD, holeMD]
+    const hasNoPriorCasing = isRiserlessSpudHole(isRiserless, holeSize) && (!Number.isFinite(shoeMD) || shoeMD <= 0);
+    const ohTop = hasNoPriorCasing ? seabedDepth : shoeMD;
+    const ohLen = Math.max(0, holeMD - ohTop);
+    const dcInOH = overlap(dcStart, dcEnd, ohTop, holeMD);
+    const dc2InOH = overlap(dc2Start, dc2End, ohTop, holeMD);
+    const dc3InOH = overlap(dc3Start, dc3End, ohTop, holeMD);
+    const hwdpInOH = overlap(hwdpStart, hwdpEnd, ohTop, holeMD);
+    const dp3InOH = overlap(dp3Start, dp3End, ohTop, holeMD);
+    const dp2InOH = overlap(dp2Start, dp2End, ohTop, holeMD);
+    const dpInOH = overlap(dpStart, dpEnd, ohTop, holeMD);
 
     const getSafeAnnCap = (refVal, d1, d2) => {
       const calcCap = bblMAnn(d1, d2);
@@ -1255,19 +1261,20 @@
     const openHoleGeometricVolume = ohLen * bblMGeo(holeSize);
 
     // 3. Cased Hole Interval:
-    // In Riserless mode: [seabedDepth, shoeMD]
+    // In spud > 30" riserless mode with Shoe MD = 0, no prior casing is set (all cased metrics = 0)
+    // In Riserless mode with prior casing: [seabedDepth, shoeMD]
     // In With Riser mode: [riserLength, shoeMD]
     const casedTop = isRiserless ? seabedDepth : riserLength;
-    const casedBottom = Math.max(casedTop, shoeMD);
-    const casedLen = Math.max(0, casedBottom - casedTop);
+    const casedBottom = hasNoPriorCasing ? casedTop : Math.max(casedTop, shoeMD);
+    const casedLen = hasNoPriorCasing ? 0 : Math.max(0, casedBottom - casedTop);
 
-    const dcInCas = overlap(dcStart, dcEnd, casedTop, casedBottom);
-    const dc2InCas = overlap(dc2Start, dc2End, casedTop, casedBottom);
-    const dc3InCas = overlap(dc3Start, dc3End, casedTop, casedBottom);
-    const hwdpInCas = overlap(hwdpStart, hwdpEnd, casedTop, casedBottom);
-    const dp3InCas = overlap(dp3Start, dp3End, casedTop, casedBottom);
-    const dp2InCas = overlap(dp2Start, dp2End, casedTop, casedBottom);
-    const dpInCas = overlap(dpStart, dpEnd, casedTop, casedBottom);
+    const dcInCas = hasNoPriorCasing ? 0 : overlap(dcStart, dcEnd, casedTop, casedBottom);
+    const dc2InCas = hasNoPriorCasing ? 0 : overlap(dc2Start, dc2End, casedTop, casedBottom);
+    const dc3InCas = hasNoPriorCasing ? 0 : overlap(dc3Start, dc3End, casedTop, casedBottom);
+    const hwdpInCas = hasNoPriorCasing ? 0 : overlap(hwdpStart, hwdpEnd, casedTop, casedBottom);
+    const dp3InCas = hasNoPriorCasing ? 0 : overlap(dp3Start, dp3End, casedTop, casedBottom);
+    const dp2InCas = hasNoPriorCasing ? 0 : overlap(dp2Start, dp2End, casedTop, casedBottom);
+    const dpInCas = hasNoPriorCasing ? 0 : overlap(dpStart, dpEnd, casedTop, casedBottom);
 
     const casAnnCapDC = getSafeAnnCap(refCas.DC, casingID, dcOD);
     const casAnnCapDC2 = getSafeAnnCap(refCas.DC2, casingID, dc2OD);
@@ -1275,15 +1282,17 @@
     const casAnnCapHWDP = getSafeAnnCap(refCas.HWDP, casingID, hwdpOD);
     const casAnnCapDP = getSafeAnnCap(refCas.DP, casingID, dpOD);
 
-    const casedAnnularVolume = (dcInCas * casAnnCapDC) +
-                               (dc2InCas * casAnnCapDC2) +
-                               (dc3InCas * casAnnCapDC3) +
-                               (hwdpInCas * casAnnCapHWDP) +
-                               (dp3InCas * casAnnCapDP) +
-                               (dp2InCas * casAnnCapDP) +
-                               (dpInCas * casAnnCapDP);
+    const casedAnnularVolume = hasNoPriorCasing ? 0 : (
+      (dcInCas * casAnnCapDC) +
+      (dc2InCas * casAnnCapDC2) +
+      (dc3InCas * casAnnCapDC3) +
+      (hwdpInCas * casAnnCapHWDP) +
+      (dp3InCas * casAnnCapDP) +
+      (dp2InCas * casAnnCapDP) +
+      (dpInCas * casAnnCapDP)
+    );
 
-    const casedGeometricVolume = casedLen * bblMGeo(casingID);
+    const casedGeometricVolume = hasNoPriorCasing ? 0 : (casedLen * bblMGeo(casingID));
 
     // 4. D: Bit to Seabed Annular Volume = B + C
     const bitToSeabedAnnularVolume = openHoleAnnularVolume + casedAnnularVolume;
@@ -1322,7 +1331,7 @@
     const calcStk = (v) => (pumpOutput > 0 ? Math.ceil(v / pumpOutput) : 0);
     const surfaceToBitStrokes = calcStk(stringVolume);
     const bitToShoeStrokes = calcStk(openHoleAnnularVolume);
-    const shoeToSeabedStrokes = calcStk(casedAnnularVolume);
+    const shoeToSeabedStrokes = hasNoPriorCasing ? 0 : calcStk(casedAnnularVolume);
     const bitToSeabedStrokes = calcStk(bitToSeabedAnnularVolume);
     const bottomsUpStrokes = isRiserless ? bitToSeabedStrokes : calcStk(totalAnnulusVolume);
     const totalCycleStrokes = calcStk(totalSystemVolume);
@@ -1332,6 +1341,7 @@
 
     return {
       isRiserless,
+      hasNoPriorCasing,
       hasRiser,
       returnsMode,
       holeSize,
@@ -1363,15 +1373,15 @@
       timesMin: {
         surfaceToBit: calcTimeMin(surfaceToBitStrokes),
         bitToShoe: calcTimeMin(bitToShoeStrokes),
-        shoeToSeabed: calcTimeMin(shoeToSeabedStrokes),
+        shoeToSeabed: hasNoPriorCasing ? 0 : calcTimeMin(shoeToSeabedStrokes),
         bitToSeabed: calcTimeMin(bitToSeabedStrokes),
         bottomsUp: calcTimeMin(bottomsUpStrokes),
         totalCycle: calcTimeMin(totalCycleStrokes)
       },
       intervals: {
         surfaceToBit: `0 m – ${holeMD} m`,
-        bitToShoe: `${shoeMD} m – ${holeMD} m`,
-        shoeToSeabed: `${seabedDepth} m – ${shoeMD} m`,
+        bitToShoe: hasNoPriorCasing ? `${seabedDepth} m – ${holeMD} m` : `${shoeMD} m – ${holeMD} m`,
+        shoeToSeabed: hasNoPriorCasing ? 'No prior casing set (Open hole from seabed)' : `${seabedDepth} m – ${shoeMD} m`,
         bitToSeabed: `${seabedDepth} m – ${holeMD} m`,
         bottomsUp: isRiserless ? `${seabedDepth} m – ${holeMD} m` : `0 m – ${holeMD} m`,
         totalCycle: `Full Circulation`
@@ -1569,6 +1579,7 @@
     wellType = 'vertical',
     holeTVD = '',
     holeMD = '',
+    allowZeroWithoutHole = false,
     unitLabel = 'm'
   }) {
     const rawStr = candidateRaw === undefined || candidateRaw === null ? '' : String(candidateRaw);
@@ -1631,7 +1642,7 @@
     const hMdNum = parseCleanDepthNum(holeMD);
 
     if (field === 'shoeTVD') {
-      if (!Number.isFinite(hTvdNum) || hTvdNum <= 0) {
+      if (!(allowZeroWithoutHole && candNum === 0) && (!Number.isFinite(hTvdNum) || hTvdNum <= 0)) {
         return {
           accepted: false,
           value: String(prevValidRaw ?? ''),
@@ -1639,7 +1650,7 @@
           message: 'Enter Hole TVD first'
         };
       }
-      if (Number.isFinite(candNum) && candNum > hTvdNum) {
+      if (Number.isFinite(candNum) && Number.isFinite(hTvdNum) && hTvdNum > 0 && candNum > hTvdNum) {
         return {
           accepted: false,
           value: String(prevValidRaw ?? ''),
@@ -1651,7 +1662,7 @@
 
     if (field === 'shoeMD') {
       const effHoleMd = (wellType === 'vertical') ? hTvdNum : hMdNum;
-      if (!Number.isFinite(effHoleMd) || effHoleMd <= 0) {
+      if (!(allowZeroWithoutHole && candNum === 0) && (!Number.isFinite(effHoleMd) || effHoleMd <= 0)) {
         return {
           accepted: false,
           value: String(prevValidRaw ?? ''),
@@ -1659,7 +1670,7 @@
           message: wellType === 'vertical' ? 'Enter Hole TVD first' : 'Enter Hole MD first'
         };
       }
-      if (Number.isFinite(candNum) && candNum > effHoleMd) {
+      if (Number.isFinite(candNum) && Number.isFinite(effHoleMd) && effHoleMd > 0 && candNum > effHoleMd) {
         return {
           accepted: false,
           value: String(prevValidRaw ?? ''),
@@ -1771,6 +1782,7 @@
     wellType = 'vertical',
     isRiserless = false,
     isWithRiser = false,
+    holeSize = 0,
     seabedDepth = '',
     waterDepth = '',
     airGap = '',
@@ -1813,23 +1825,29 @@
     const hMD = parseCleanDepthNum(holeMD);
     const sTVD = parseCleanDepthNum(shoeTVD);
     const sMD = parseCleanDepthNum(shoeMD);
+    const isRiserlessSpud = isRiserlessSpudHole(isRiserless, holeSize);
+    const sTvdZeroOrBlank = !Number.isFinite(sTVD) || sTVD === 0;
+    const sMdZeroOrBlank = !Number.isFinite(sMD) || sMD === 0;
+    const bypassSpudShoeRequirement = isRiserlessSpud && sTvdZeroOrBlank && sMdZeroOrBlank;
 
     if (requirePositive) {
       if (!Number.isFinite(hTVD) || hTVD <= 0) addErr('holeTVD', 'Hole TVD must be greater than 0');
       if (!Number.isFinite(hMD) || hMD <= 0) addErr('holeMD', 'Hole MD must be greater than 0');
-      if (!Number.isFinite(sTVD) || sTVD <= 0) addErr('shoeTVD', 'Shoe TVD must be greater than 0');
-      if (!Number.isFinite(sMD) || sMD <= 0) addErr('shoeMD', 'Shoe MD must be greater than 0');
+      if (!bypassSpudShoeRequirement) {
+        if (!Number.isFinite(sTVD) || sTVD <= 0) addErr('shoeTVD', 'Shoe TVD must be greater than 0');
+        if (!Number.isFinite(sMD) || sMD <= 0) addErr('shoeMD', 'Shoe MD must be greater than 0');
+      }
     }
 
     // Rule 1: Shoe TVD <= Hole TVD
-    if (Number.isFinite(sTVD) && (!Number.isFinite(hTVD) || hTVD <= 0)) {
+    if (Number.isFinite(sTVD) && !(isRiserlessSpud && sTVD === 0) && (!Number.isFinite(hTVD) || hTVD <= 0)) {
       addErr('shoeTVD', 'Enter Hole TVD first');
     } else if (Number.isFinite(sTVD) && Number.isFinite(hTVD) && hTVD > 0 && sTVD > hTVD) {
       addErr('shoeTVD', `Shoe TVD cannot be greater than Hole TVD (${fmtCleanDepthVal(hTVD)}${u})`);
     }
 
     // Rule 2: Shoe MD <= Hole MD (strictly Shoe MD < Hole MD in With Riser mode)
-    if (Number.isFinite(sMD) && (!Number.isFinite(hMD) || hMD <= 0)) {
+    if (Number.isFinite(sMD) && !(isRiserlessSpud && sMD === 0) && (!Number.isFinite(hMD) || hMD <= 0)) {
       addErr('shoeMD', wellType === 'vertical' ? 'Enter Hole TVD first' : 'Enter Hole MD first');
     } else if (Number.isFinite(sMD) && Number.isFinite(hMD) && hMD > 0) {
       if (isWithRiser && sMD >= hMD) {
@@ -1847,13 +1865,18 @@
       addErr('shoeMD', `Shoe MD cannot be less than Shoe TVD (${fmtCleanDepthVal(sTVD)}${u})`);
     }
 
-    // Rule 5: Riserless mode - Seabed Depth > 0 and < Shoe MD
+    // Rule 5: Riserless mode - Seabed Depth > 0, < Hole MD, and (< Shoe MD unless spud >30" with Shoe MD = 0)
     if (isRiserless) {
       const sb = parseCleanDepthNum(seabedDepth);
       if (requirePositive && (!Number.isFinite(sb) || sb <= 0)) {
         addErr('seabedDepth', 'Seabed depth must be greater than 0');
-      } else if (Number.isFinite(sb) && sb > 0 && Number.isFinite(sMD) && sMD > 0 && sb >= sMD) {
-        addErr('shoeMD', 'Shoe is above the seabed');
+      } else if (Number.isFinite(sb) && sb > 0) {
+        if (Number.isFinite(hMD) && hMD > 0 && sb >= hMD) {
+          addErr('seabedDepth', 'Seabed depth must be less than Hole MD');
+        }
+        if (!bypassSpudShoeRequirement && Number.isFinite(sMD) && sMD > 0 && sb >= sMD) {
+          addErr('shoeMD', 'Shoe is above the seabed');
+        }
       }
     }
 
@@ -2174,6 +2197,7 @@
 
   return {
     getIntersect,
+    isRiserlessSpudHole,
     roundKmw,
     calculateVolumesAndStrokes,
     calculateMarineSegmentVolumes,

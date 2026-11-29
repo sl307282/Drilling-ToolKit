@@ -1443,6 +1443,92 @@ assert.ok(ksSi.baritePer100Bbl > 0 && Math.abs(ksSi.baritePer100Bbl - (1470 * (k
 
 console.log('PASSED: IWCF roundKmw (1 dec ppg, 2 dec SG/kg/l) and downstream usage verified!\n');
 
+// -----------------------------------------------------------------
+// TEST 17: SUBSEA RISERLESS SPUD / CONDUCTOR (> 30") VALIDATION & MATH
+// -----------------------------------------------------------------
+console.log('--- TEST 17: Subsea Riserless Spud / Conductor (> 30") ---');
+
+// 17.1 Validation: 42" and 36" and Custom 32" allow Shoe TVD = 0 & Shoe MD = 0 (or blank)
+const spud42Zero = WellControlEngine.validateWellboreDepths({
+  holeTVD: '800', holeMD: '800', shoeTVD: '0', shoeMD: '0',
+  wellType: 'vertical', isRiserless: true, holeSize: 42, seabedDepth: '325', requirePositive: true
+});
+assert.strictEqual(spud42Zero.valid, true, '42" Riserless must allow Shoe TVD=0 & Shoe MD=0');
+
+const spud36Blank = WellControlEngine.validateWellboreDepths({
+  holeTVD: '800', holeMD: '800', shoeTVD: '', shoeMD: '',
+  wellType: 'vertical', isRiserless: true, holeSize: 36, seabedDepth: '325', requirePositive: true
+});
+assert.strictEqual(spud36Blank.valid, true, '36" Riserless must allow blank Shoe TVD & Shoe MD');
+
+const spudCustom32 = WellControlEngine.validateWellboreDepths({
+  holeTVD: '800', holeMD: '800', shoeTVD: '0', shoeMD: '0',
+  wellType: 'horizontal', isRiserless: true, holeSize: 32, seabedDepth: '325', requirePositive: true
+});
+assert.strictEqual(spudCustom32.valid, true, 'Custom > 30" Riserless must allow Shoe=0');
+
+// 17.2 Seabed >= Hole MD still blocked when Shoe = 0
+const spudBadSeabed = WellControlEngine.validateWellboreDepths({
+  holeTVD: '300', holeMD: '300', shoeTVD: '0', shoeMD: '0',
+  wellType: 'vertical', isRiserless: true, holeSize: 42, seabedDepth: '325', requirePositive: true
+});
+assert.strictEqual(spudBadSeabed.valid, false);
+assert.strictEqual(spudBadSeabed.byField.seabedDepth, 'Seabed depth must be less than Hole MD');
+
+// 17.3 Non-zero Shoe MD on 36"/42" enforces Shoe MD > Seabed Depth and Shoe MD <= Hole MD
+const spudAboveSeabed = WellControlEngine.validateWellboreDepths({
+  holeTVD: '800', holeMD: '800', shoeTVD: '200', shoeMD: '200',
+  wellType: 'vertical', isRiserless: true, holeSize: 42, seabedDepth: '325', requirePositive: true
+});
+assert.strictEqual(spudAboveSeabed.valid, false);
+assert.strictEqual(spudAboveSeabed.byField.shoeMD, 'Shoe is above the seabed');
+
+const spudExceedsHole = WellControlEngine.validateWellboreDepths({
+  holeTVD: '800', holeMD: '800', shoeTVD: '900', shoeMD: '900',
+  wellType: 'vertical', isRiserless: true, holeSize: 36, seabedDepth: '325', requirePositive: true
+});
+assert.strictEqual(spudExceedsHole.valid, false);
+assert.ok(spudExceedsHole.byField.shoeMD.includes('cannot be greater than Hole MD'));
+
+// 17.4 <= 30" (e.g. 26", 17.5") keeps standard rules (Shoe = 0 disallowed)
+const hole26Zero = WellControlEngine.validateWellboreDepths({
+  holeTVD: '800', holeMD: '800', shoeTVD: '0', shoeMD: '0',
+  wellType: 'vertical', isRiserless: true, holeSize: 26, seabedDepth: '325', requirePositive: true
+});
+assert.strictEqual(hole26Zero.valid, false, '26" (<= 30") must NOT allow Shoe = 0');
+
+// 17.5 Segment Volume & Stroke Math when Hole Size = 36" & Shoe MD = 0 (open hole from Seabed 325m -> Hole MD 800m)
+const spud36Math = WellControlEngine.calculateMarineSegmentVolumes({
+  ...marineTestInputs,
+  holeSize: 36,
+  shoeMD: 0
+});
+assert.strictEqual(spud36Math.hasNoPriorCasing, true);
+const expected36OhGeo = (800 - 325) * ((36 * 36) / 1029.4) * 3.28084;
+assert.ok(Math.abs(spud36Math.volumes.openHoleGeometricVolume - expected36OhGeo) < 0.05, `Expected 36" spud OH Geo over [325..800], got ${spud36Math.volumes.openHoleGeometricVolume}`);
+assert.strictEqual(spud36Math.volumes.casedAnnularVolume, 0, 'Cased annular volume must be 0');
+assert.strictEqual(spud36Math.volumes.casedGeometricVolume, 0, 'Cased geometric volume must be 0');
+assert.strictEqual(spud36Math.strokes.shoeToSeabedStrokes, 0, 'Shoe to seabed strokes must be 0');
+assert.strictEqual(spud36Math.timesMin.shoeToSeabed, 0, 'Shoe to seabed time must be 0');
+assert.strictEqual(spud36Math.intervals.shoeToSeabed, 'No prior casing set (Open hole from seabed)');
+assert.strictEqual(spud36Math.volumes.openHoleAnnularVolume, spud36Math.volumes.bitToSeabedAnnularVolume, 'OH equals Bit->Seabed when no casing');
+assert.strictEqual(spud36Math.strokes.bitToShoeStrokes, spud36Math.strokes.bitToSeabedStrokes);
+assert.strictEqual(spud36Math.strokes.bottomsUpStrokes, spud36Math.strokes.bitToSeabedStrokes);
+assert.ok(Math.abs(spud36Math.volumes.totalSystemVolume - (spud36Math.volumes.stringVolume + spud36Math.volumes.bitToSeabedAnnularVolume)) < 1e-9);
+
+// 17.6 42" spud with Shoe MD = 0 uses 42" geometric & annular capacities over [Seabed..Hole MD]
+const spud42Math = WellControlEngine.calculateMarineSegmentVolumes({
+  ...marineTestInputs,
+  holeSize: 42,
+  shoeMD: 0
+});
+assert.strictEqual(spud42Math.hasNoPriorCasing, true);
+const expected42OhGeo = (800 - 325) * ((42 * 42) / 1029.4) * 3.28084;
+assert.ok(Math.abs(spud42Math.volumes.openHoleGeometricVolume - expected42OhGeo) < 0.05);
+assert.strictEqual(spud42Math.volumes.casedAnnularVolume, 0);
+
+console.log('PASSED: Subsea Riserless spud/conductor (> 30") validation and open-hole math verified!\n');
+
 console.log('====================================================');
 console.log('   ALL WELL CONTROL REGRESSION TESTS PASSED!        ');
 console.log('====================================================');

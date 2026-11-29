@@ -4254,6 +4254,10 @@ function renderHoleSizeSelection() {
           state.calcInputs.airGap = 0;
           state.calcInputs.waterDepth = 0;
           state.calcInputs.hasSurfaceConductor = false;
+          if ((parseFloat(size.val) || 0) <= 30 && (state.calcInputs.shoeTVD === '0' || state.calcInputs.shoeTVD === 0 || state.calcInputs.shoeMD === '0' || state.calcInputs.shoeMD === 0)) {
+            if (state.calcInputs.shoeTVD === '0' || state.calcInputs.shoeTVD === 0) state.calcInputs.shoeTVD = '';
+            if (state.calcInputs.shoeMD === '0' || state.calcInputs.shoeMD === 0) state.calcInputs.shoeMD = '';
+          }
 
           localStorage.setItem('subseaHasRiser', 'false');
           localStorage.setItem('subseaSectionType', 'riserless');
@@ -4367,6 +4371,10 @@ function renderHoleSizeSelection() {
         state.calcInputs.airGap = 0;
         state.calcInputs.waterDepth = 0;
         state.calcInputs.hasSurfaceConductor = false;
+        if (hVal <= 30) {
+          if (state.calcInputs.shoeTVD === '0' || state.calcInputs.shoeTVD === 0) state.calcInputs.shoeTVD = '';
+          if (state.calcInputs.shoeMD === '0' || state.calcInputs.shoeMD === 0) state.calcInputs.shoeMD = '';
+        }
 
         localStorage.setItem('subseaHasRiser', 'false');
         localStorage.setItem('subseaSectionType', 'riserless');
@@ -4425,6 +4433,8 @@ function renderHoleSizeSelection() {
         state.calcInputs.riserLengthManual = false;
         state.calcInputs.chokeLength = '';
         state.calcInputs.bopStatus = 'open';
+        if (state.calcInputs.shoeTVD === '0' || state.calcInputs.shoeTVD === 0) state.calcInputs.shoeTVD = '';
+        if (state.calcInputs.shoeMD === '0' || state.calcInputs.shoeMD === 0) state.calcInputs.shoeMD = '';
         localStorage.setItem('calcInputs', JSON.stringify(state.calcInputs));
       }
 
@@ -5564,8 +5574,11 @@ function renderCalculations() {
   });
 
   // Calculate default values based on units if values are zero or reset
+  const currentRiserless = (state.flowType === 'subsea' && (state.hasRiser === false || state.sectionType === 'riserless'));
+  const currentHoleSizeNum = parseFloat(state.selectedHoleSize || state.customHoleSize || (state.reference && state.reference.selectedHoleSize) || 0) || 0;
+  const isRiserlessSpud = WellControlEngine.isRiserlessSpudHole(currentRiserless, currentHoleSizeNum);
   const defaultMD = '';
-  const defaultShoe = '';
+  const defaultShoe = isRiserlessSpud ? '0' : '';
   const defaultDC = '';
   const defaultHWDP = '';
 
@@ -6516,6 +6529,7 @@ function renderCalculations() {
       wellType: state.calcInputs.wellType,
       isRiserless: isRiserlessSubsea,
       isWithRiser: isWithRiserSubsea,
+      holeSize: currentHoleSizeNum,
       seabedDepth: seabedVal,
       waterDepth: riserWdIn ? riserWdIn.value : '',
       airGap: riserAgIn ? riserAgIn.value : '',
@@ -6527,7 +6541,9 @@ function renderCalculations() {
     const hTvdNum = WellControlEngine.parseCleanDepthNum(holeTEl ? holeTEl.value : '');
     const hMdNum = WellControlEngine.parseCleanDepthNum(holeMEl ? holeMEl.value : '');
     const sTvdNum = WellControlEngine.parseCleanDepthNum(shoeTEl ? shoeTEl.value : '');
+    const sMdNum = WellControlEngine.parseCleanDepthNum(shoeMEl ? shoeMEl.value : '');
     const rlNum = isWithRiserSubsea ? WellControlEngine.parseCleanDepthNum(riserLengthInputEl ? riserLengthInputEl.value : '') : NaN;
+    const isSpudOpenHoleActive = isRiserlessSpud && (!Number.isFinite(sMdNum) || sMdNum === 0) && (!Number.isFinite(sTvdNum) || sTvdNum === 0);
 
     ['holeTVD', 'holeMD', 'shoeTVD', 'shoeMD'].forEach((f) => {
       const el = depthEls[f];
@@ -6559,7 +6575,9 @@ function renderCalculations() {
 
       // Helper hints when valid / idle
       if (f === 'shoeTVD') {
-        if (!Number.isFinite(hTvdNum) || hTvdNum <= 0) {
+        if (isSpudOpenHoleActive) {
+          setDepthHint(f, `0 ${dUnit} = ${t('Open hole from seabed (no prior casing shoe)', 'Open hole from seabed (no prior casing shoe)')}`, 'hint');
+        } else if (!Number.isFinite(hTvdNum) || hTvdNum <= 0) {
           setDepthHint(f, 'Enter Hole TVD first', 'hint');
         } else if (isWithRiserSubsea) {
           setDepthHint(f, `${t('Max:', 'Max:')} < ${holeTEl.value.trim()} ${dUnit}`, 'hint');
@@ -6568,7 +6586,9 @@ function renderCalculations() {
         }
       } else if (f === 'shoeMD') {
         const minRiserPart = (isWithRiserSubsea && Number.isFinite(rlNum) && rlNum > 0) ? `${t('Min:', 'Min:')} > ${riserLengthInputEl.value.trim()} ${dUnit} • ` : '';
-        if (state.calcInputs.wellType === 'vertical') {
+        if (isSpudOpenHoleActive) {
+          setDepthHint(f, `0 ${dUnit} = ${t('Open hole from seabed (no prior casing shoe)', 'Open hole from seabed (no prior casing shoe)')}`, 'hint');
+        } else if (state.calcInputs.wellType === 'vertical') {
           if (!Number.isFinite(hTvdNum) || hTvdNum <= 0) {
             setDepthHint(f, 'Enter Hole TVD first', 'hint');
           } else if (isWithRiserSubsea) {
@@ -6741,6 +6761,7 @@ function renderCalculations() {
       wellType: state.calcInputs.wellType,
       holeTVD: holeTEl ? holeTEl.value : '',
       holeMD: holeMEl ? holeMEl.value : '',
+      allowZeroWithoutHole: isRiserlessSpud,
       unitLabel: dUnit
     });
 
@@ -7008,6 +7029,11 @@ function renderCalculations() {
         seabedErrEl.style.display = 'block';
         if (seabedEl) seabedEl.style.border = '2px solid var(--danger-color, #d32f2f)';
         hasBlockingError = true;
+      } else if (holeMVal > 0 && seabedVal >= holeMVal) {
+        seabedErrEl.textContent = t('Seabed depth must be less than Hole MD', 'Seabed depth must be less than Hole MD');
+        seabedErrEl.style.display = 'block';
+        if (seabedEl) seabedEl.style.border = '2px solid var(--danger-color, #d32f2f)';
+        hasBlockingError = true;
       } else if (shoeMVal > 0 && seabedVal >= shoeMVal) {
         seabedErrEl.textContent = t('Seabed depth must be shallower than shoe depth', 'Seabed depth must be shallower than shoe depth');
         seabedErrEl.style.display = 'block';
@@ -7018,7 +7044,7 @@ function renderCalculations() {
       }
     }
 
-    // Shoe MD error: Shoe MD must be > Seabed and <= Hole MD
+    // Shoe MD error: Shoe MD must be > Seabed and <= Hole MD (bypassed when Hole Size > 30" and Shoe MD === 0/blank)
     const shoeErrEl = container.querySelector('#shoe-md-marine-error');
     if (shoeErrEl) {
       if (shoeMVal > 0 && !isNaN(seabedVal) && seabedVal > 0 && shoeMVal <= seabedVal) {
@@ -7165,6 +7191,10 @@ function renderCalculations() {
         }
         // In riserless mode, Air Gap & Water Depth are optional when Seabed Depth from RKB is provided directly (Case D)
         if (isRiserlessSubsea && ['marine-air-gap', 'marine-water-depth', 'riserlength-calc', 'choke-len-calc', 'air-gap-calc', 'water-depth-calc'].includes(input.id)) {
+          return;
+        }
+        // In riserless spud mode (Hole Size > 30"), blank Shoe TVD / Shoe MD counts as 0 (open hole from seabed)
+        if (isRiserlessSpud && ['shoe-tvd-calc', 'shoe-md-calc'].includes(input.id)) {
           return;
         }
 
@@ -7387,6 +7417,7 @@ function runCalculationsEngine() {
     }
   }
 
+  const engineHoleSizeNum = parseFloat(state.selectedHoleSize || state.customHoleSize || (ref && ref.selectedHoleSize) || 0) || 0;
   // Final calculation safety guard: never calculate or display results if wellbore depth rules or string component limits are violated
   const engineDepthCheck = WellControlEngine.validateWellboreDepths({
     holeTVD: inputs.holeTVD,
@@ -7396,6 +7427,7 @@ function runCalculationsEngine() {
     wellType: inputs.wellType || 'vertical',
     isRiserless,
     isWithRiser,
+    holeSize: engineHoleSizeNum,
     seabedDepth: isRiserless ? inputs.marineSeabedDepth : '',
     waterDepth: isWithRiser ? inputs.waterDepth : '',
     airGap: isWithRiser ? inputs.airGap : '',
@@ -7595,7 +7627,7 @@ function runCalculationsEngine() {
         timeSecondary: fmtTimeParts(mStks.surfaceToBitStrokes).secondary
       }),
       buildWcSegmentCardHtml({
-        title: t('Open Hole Annulus (Bit to Shoe)', 'Open Hole Annulus (Bit to Shoe)'),
+        title: mRes.hasNoPriorCasing ? t('Open Hole Annulus (Bit to Seabed)', 'Open Hole Annulus (Bit to Seabed)') : t('Open Hole Annulus (Bit to Shoe)', 'Open Hole Annulus (Bit to Shoe)'),
         tag: 'B',
         subtitle: mInts.bitToShoe,
         volLabel: t('VOLUME', 'VOLUME'),
@@ -7613,18 +7645,18 @@ function runCalculationsEngine() {
       buildWcSegmentCardHtml({
         title: t('Cased Hole Annulus (Shoe to Seabed)', 'Cased Hole Annulus (Shoe to Seabed)'),
         tag: 'C',
-        subtitle: mInts.shoeToSeabed,
+        subtitle: mRes.hasNoPriorCasing ? t('No prior casing set (Open hole from seabed)', 'No prior casing set (Open hole from seabed)') : mInts.shoeToSeabed,
         volLabel: t('VOLUME', 'VOLUME'),
-        volStr: fmtVolVal(mVols.casedAnnularVolume),
+        volStr: mRes.hasNoPriorCasing ? fmtVolVal(0) : fmtVolVal(mVols.casedAnnularVolume),
         volUnit: volUnitLabel,
         stksLabel: t('STROKES', 'STROKES'),
-        stksStr: fmtStks(mStks.shoeToSeabedStrokes),
-        stksUnit: mStks.shoeToSeabedStrokes > 0 ? 'stks' : '',
+        stksStr: mRes.hasNoPriorCasing ? '0' : fmtStks(mStks.shoeToSeabedStrokes),
+        stksUnit: (mRes.hasNoPriorCasing || mStks.shoeToSeabedStrokes > 0) ? 'stks' : '',
         timeLabel: t('TIME', 'TIME'),
-        timePrimary: fmtTimeParts(mStks.shoeToSeabedStrokes).primary,
-        timeSecondary: fmtTimeParts(mStks.shoeToSeabedStrokes).secondary,
+        timePrimary: mRes.hasNoPriorCasing ? '0.0 min' : fmtTimeParts(mStks.shoeToSeabedStrokes).primary,
+        timeSecondary: mRes.hasNoPriorCasing ? '' : fmtTimeParts(mStks.shoeToSeabedStrokes).secondary,
         footerLabel: t('Geometric Volume', 'Geometric Volume'),
-        footerVal: `${fmtVolVal(mVols.casedGeometricVolume)} ${volUnitLabel}`
+        footerVal: `${fmtVolVal(mRes.hasNoPriorCasing ? 0 : mVols.casedGeometricVolume)} ${volUnitLabel}`
       }),
       buildWcSegmentCardHtml({
         title: t('Bit to Seabed (Total Annulus)', 'Bit to Seabed (Total Annulus)'),
