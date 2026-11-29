@@ -4305,10 +4305,14 @@ function renderHoleSizeSelection() {
             state.reference.openHoleAnnular.HWDP = getOHAnnularCapacity(size.val, 'HWDP', state.drillstring.hwdpSize || '5');
             state.reference.openHoleAnnular.DP = getOHAnnularCapacity(size.val, 'DP', state.drillstring.dpSize || '5');
 
-            if (!state.reference.casingAnnular) state.reference.casingAnnular = {};
-            state.reference.casingAnnular.DC = getCasingAnnularCapacity(state.casingOD, 'DC', state.drillstring.dcSize || '6-1/2', state.casingID);
-            state.reference.casingAnnular.HWDP = getCasingAnnularCapacity(state.casingOD, 'HWDP', state.drillstring.hwdpSize || '5', state.casingID);
-            state.reference.casingAnnular.DP = getCasingAnnularCapacity(state.casingOD, 'DP', state.drillstring.dpSize || '5', state.casingID);
+            if (typeof WellControlEngine !== 'undefined' && WellControlEngine.shouldHideCasingCapacityCard(size.val)) {
+              state.reference.casingAnnular = { DC: 0, DC2: 0, DC3: 0, HWDP: 0, DP: 0, DP2: 0, DP3: 0 };
+            } else {
+              if (!state.reference.casingAnnular) state.reference.casingAnnular = {};
+              state.reference.casingAnnular.DC = getCasingAnnularCapacity(state.casingOD, 'DC', state.drillstring.dcSize || '6-1/2', state.casingID);
+              state.reference.casingAnnular.HWDP = getCasingAnnularCapacity(state.casingOD, 'HWDP', state.drillstring.hwdpSize || '5', state.casingID);
+              state.reference.casingAnnular.DP = getCasingAnnularCapacity(state.casingOD, 'DP', state.drillstring.dpSize || '5', state.casingID);
+            }
 
             state.reference.riserAnnular = 0;
             state.reference.chokeCapacity = 0;
@@ -4425,10 +4429,14 @@ function renderHoleSizeSelection() {
           state.reference.openHoleAnnular.HWDP = getOHAnnularCapacity(String(hVal), 'HWDP', state.drillstring.hwdpSize || '5');
           state.reference.openHoleAnnular.DP = getOHAnnularCapacity(String(hVal), 'DP', state.drillstring.dpSize || '5');
 
-          if (!state.reference.casingAnnular) state.reference.casingAnnular = {};
-          state.reference.casingAnnular.DC = getCasingAnnularCapacity(state.casingOD, 'DC', state.drillstring.dcSize || '6-1/2', state.casingID);
-          state.reference.casingAnnular.HWDP = getCasingAnnularCapacity(state.casingOD, 'HWDP', state.drillstring.hwdpSize || '5', state.casingID);
-          state.reference.casingAnnular.DP = getCasingAnnularCapacity(state.casingOD, 'DP', state.drillstring.dpSize || '5', state.casingID);
+          if (typeof WellControlEngine !== 'undefined' && WellControlEngine.shouldHideCasingCapacityCard(hVal)) {
+            state.reference.casingAnnular = { DC: 0, DC2: 0, DC3: 0, HWDP: 0, DP: 0, DP2: 0, DP3: 0 };
+          } else {
+            if (!state.reference.casingAnnular) state.reference.casingAnnular = {};
+            state.reference.casingAnnular.DC = getCasingAnnularCapacity(state.casingOD, 'DC', state.drillstring.dcSize || '6-1/2', state.casingID);
+            state.reference.casingAnnular.HWDP = getCasingAnnularCapacity(state.casingOD, 'HWDP', state.drillstring.hwdpSize || '5', state.casingID);
+            state.reference.casingAnnular.DP = getCasingAnnularCapacity(state.casingOD, 'DP', state.drillstring.dpSize || '5', state.casingID);
+          }
 
           state.reference.riserAnnular = 0;
           state.reference.chokeCapacity = 0;
@@ -4817,33 +4825,37 @@ function renderDrillstringSetup() {
       state.reference.openHoleAnnular.DP3 = getOHAnnularCapacity(state.selectedHoleSize, 'DP', state.drillstring.dpSize3);
     }
 
-    // Auto-detect previous casing and resolve Casing annular volumes
+    // Auto-detect previous casing and resolve Casing annular volumes (default to 0 when hole size > 30")
     const isSubseaRiserlessMode = (state.flowType === 'subsea' && (state.hasRiser === false || state.sectionType === 'riserless'));
     const prevCasing = (state.flowType === 'subsea' && state.casingOD) 
       ? state.casingOD 
       : (DB.holeToPreviousCasing[state.selectedHoleSize] || '20');
     const oldPrevCasing = refHole ? ((state.flowType === 'subsea' && state.reference.casingOD) ? state.reference.casingOD : (DB.holeToPreviousCasing[refHole] || '20')) : null;
     const customCasingID = (isSubseaRiserlessMode && state.casingID) ? state.casingID : null;
-    if (!refHole || prevCasing !== oldPrevCasing || !refDS.dcSize || state.drillstring.dcSize !== refDS.dcSize) {
-      state.reference.casingAnnular.DC = getCasingAnnularCapacity(prevCasing, 'DC', state.drillstring.dcSize, customCasingID);
-    }
-    if (!refHole || prevCasing !== oldPrevCasing || !refDS.dcSize2 || state.drillstring.dcSize2 !== refDS.dcSize2) {
-      state.reference.casingAnnular.DC2 = getCasingAnnularCapacity(prevCasing, 'DC', state.drillstring.dcSize2, customCasingID);
-    }
-    if (!refHole || prevCasing !== oldPrevCasing || !refDS.dcSize3 || state.drillstring.dcSize3 !== refDS.dcSize3) {
-      state.reference.casingAnnular.DC3 = getCasingAnnularCapacity(prevCasing, 'DC', state.drillstring.dcSize3, customCasingID);
-    }
-    if (!refHole || prevCasing !== oldPrevCasing || !refDS.hwdpSize || state.drillstring.hwdpSize !== refDS.hwdpSize) {
-      state.reference.casingAnnular.HWDP = getCasingAnnularCapacity(prevCasing, 'HWDP', state.drillstring.hwdpSize, customCasingID);
-    }
-    if (!refHole || prevCasing !== oldPrevCasing || !refDS.dpSize || state.drillstring.dpSize !== refDS.dpSize) {
-      state.reference.casingAnnular.DP = getCasingAnnularCapacity(prevCasing, 'DP', state.drillstring.dpSize, customCasingID);
-    }
-    if (!refHole || prevCasing !== oldPrevCasing || !refDS.dpSize2 || state.drillstring.dpSize2 !== refDS.dpSize2) {
-      state.reference.casingAnnular.DP2 = getCasingAnnularCapacity(prevCasing, 'DP', state.drillstring.dpSize2, customCasingID);
-    }
-    if (!refHole || prevCasing !== oldPrevCasing || !refDS.dpSize3 || state.drillstring.dpSize3 !== refDS.dpSize3) {
-      state.reference.casingAnnular.DP3 = getCasingAnnularCapacity(prevCasing, 'DP', state.drillstring.dpSize3, customCasingID);
+    if (typeof WellControlEngine !== 'undefined' && WellControlEngine.shouldHideCasingCapacityCard(state.selectedHoleSize || state.customHoleSize)) {
+      state.reference.casingAnnular = { DC: 0, DC2: 0, DC3: 0, HWDP: 0, DP: 0, DP2: 0, DP3: 0 };
+    } else {
+      if (!refHole || prevCasing !== oldPrevCasing || !refDS.dcSize || state.drillstring.dcSize !== refDS.dcSize) {
+        state.reference.casingAnnular.DC = getCasingAnnularCapacity(prevCasing, 'DC', state.drillstring.dcSize, customCasingID);
+      }
+      if (!refHole || prevCasing !== oldPrevCasing || !refDS.dcSize2 || state.drillstring.dcSize2 !== refDS.dcSize2) {
+        state.reference.casingAnnular.DC2 = getCasingAnnularCapacity(prevCasing, 'DC', state.drillstring.dcSize2, customCasingID);
+      }
+      if (!refHole || prevCasing !== oldPrevCasing || !refDS.dcSize3 || state.drillstring.dcSize3 !== refDS.dcSize3) {
+        state.reference.casingAnnular.DC3 = getCasingAnnularCapacity(prevCasing, 'DC', state.drillstring.dcSize3, customCasingID);
+      }
+      if (!refHole || prevCasing !== oldPrevCasing || !refDS.hwdpSize || state.drillstring.hwdpSize !== refDS.hwdpSize) {
+        state.reference.casingAnnular.HWDP = getCasingAnnularCapacity(prevCasing, 'HWDP', state.drillstring.hwdpSize, customCasingID);
+      }
+      if (!refHole || prevCasing !== oldPrevCasing || !refDS.dpSize || state.drillstring.dpSize !== refDS.dpSize) {
+        state.reference.casingAnnular.DP = getCasingAnnularCapacity(prevCasing, 'DP', state.drillstring.dpSize, customCasingID);
+      }
+      if (!refHole || prevCasing !== oldPrevCasing || !refDS.dpSize2 || state.drillstring.dpSize2 !== refDS.dpSize2) {
+        state.reference.casingAnnular.DP2 = getCasingAnnularCapacity(prevCasing, 'DP', state.drillstring.dpSize2, customCasingID);
+      }
+      if (!refHole || prevCasing !== oldPrevCasing || !refDS.dpSize3 || state.drillstring.dpSize3 !== refDS.dpSize3) {
+        state.reference.casingAnnular.DP3 = getCasingAnnularCapacity(prevCasing, 'DP', state.drillstring.dpSize3, customCasingID);
+      }
     }
 
     // Subsea specific capacities
@@ -5081,7 +5093,10 @@ function renderReferenceValues() {
 
   // SECTION 2: Open Hole Annular Volume
   const isSubseaRiserlessRef = (state.flowType === 'subsea' && (state.hasRiser === false || state.sectionType === 'riserless'));
-  const curHole = state.selectedHoleSize || '26';
+  const curHole = state.selectedHoleSize || state.customHoleSize || '26';
+  const hideCasingCapacityCard = (typeof WellControlEngine !== 'undefined' && typeof WellControlEngine.shouldHideCasingCapacityCard === 'function')
+    ? WellControlEngine.shouldHideCasingCapacityCard(curHole)
+    : (Number(curHole) > 30);
   const curCasing = (state.flowType === 'subsea' && state.casingOD) 
     ? state.casingOD 
     : (DB.holeToPreviousCasing[curHole] || '30');
@@ -5108,6 +5123,7 @@ function renderReferenceValues() {
   };
 
   const getSafeCasCap = (key, pipeType, pipeSize) => {
+    if (hideCasingCapacityCard) return 0;
     if (!holeMismatch && state.reference && state.reference.casingAnnular) {
       const val = state.reference.casingAnnular[key];
       if (val !== undefined && val !== null && !isNaN(val) && val > 0) return val;
@@ -5128,14 +5144,20 @@ function renderReferenceValues() {
     state.reference.openHoleAnnular.DP2 = getOHAnnularCapacity(curHole, 'DP', state.drillstring.dpSize2 || '5');
     state.reference.openHoleAnnular.DP3 = getOHAnnularCapacity(curHole, 'DP', state.drillstring.dpSize3 || '5');
 
-    if (!state.reference.casingAnnular) state.reference.casingAnnular = {};
-    state.reference.casingAnnular.DC = getCasingAnnularCapacity(curCasing, 'DC', state.drillstring.dcSize || '6-1/2', curCasingID);
-    state.reference.casingAnnular.DC2 = getCasingAnnularCapacity(curCasing, 'DC', state.drillstring.dcSize2 || '6-1/2', curCasingID);
-    state.reference.casingAnnular.DC3 = getCasingAnnularCapacity(curCasing, 'DC', state.drillstring.dcSize3 || '6-1/2', curCasingID);
-    state.reference.casingAnnular.HWDP = getCasingAnnularCapacity(curCasing, 'HWDP', state.drillstring.hwdpSize || '5', curCasingID);
-    state.reference.casingAnnular.DP = getCasingAnnularCapacity(curCasing, 'DP', state.drillstring.dpSize || '5', curCasingID);
-    state.reference.casingAnnular.DP2 = getCasingAnnularCapacity(curCasing, 'DP', state.drillstring.dpSize2 || '5', curCasingID);
-    state.reference.casingAnnular.DP3 = getCasingAnnularCapacity(curCasing, 'DP', state.drillstring.dpSize3 || '5', curCasingID);
+    if (hideCasingCapacityCard) {
+      state.reference.casingAnnular = { DC: 0, DC2: 0, DC3: 0, HWDP: 0, DP: 0, DP2: 0, DP3: 0 };
+    } else {
+      if (!state.reference.casingAnnular) state.reference.casingAnnular = {};
+      state.reference.casingAnnular.DC = getCasingAnnularCapacity(curCasing, 'DC', state.drillstring.dcSize || '6-1/2', curCasingID);
+      state.reference.casingAnnular.DC2 = getCasingAnnularCapacity(curCasing, 'DC', state.drillstring.dcSize2 || '6-1/2', curCasingID);
+      state.reference.casingAnnular.DC3 = getCasingAnnularCapacity(curCasing, 'DC', state.drillstring.dcSize3 || '6-1/2', curCasingID);
+      state.reference.casingAnnular.HWDP = getCasingAnnularCapacity(curCasing, 'HWDP', state.drillstring.hwdpSize || '5', curCasingID);
+      state.reference.casingAnnular.DP = getCasingAnnularCapacity(curCasing, 'DP', state.drillstring.dpSize || '5', curCasingID);
+      state.reference.casingAnnular.DP2 = getCasingAnnularCapacity(curCasing, 'DP', state.drillstring.dpSize2 || '5', curCasingID);
+      state.reference.casingAnnular.DP3 = getCasingAnnularCapacity(curCasing, 'DP', state.drillstring.dpSize3 || '5', curCasingID);
+    }
+  } else if (hideCasingCapacityCard && state.reference) {
+    state.reference.casingAnnular = { DC: 0, DC2: 0, DC3: 0, HWDP: 0, DP: 0, DP2: 0, DP3: 0 };
   }
 
   let sec2Rows = `
@@ -5215,83 +5237,85 @@ function renderReferenceValues() {
   `;
   container.appendChild(sec2);
 
-  // SECTION 3: Casing Annular Volume
-  let sec3Rows = `
-    <tr>
-      <td>DC 1 in Casing</td>
-      <td>${prevCasing}"</td>
-      <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-dc-input" value="${convertCapacity(getSafeCasCap('DC', 'DC', state.drillstring.dcSize), state.globalUnit).toFixed(5)}"></td>
-    </tr>
-  `;
-  if (parseInt(state.drillstring.dcType) >= 2) {
-    sec3Rows += `
+  // SECTION 3: Casing Annular Volume (hidden when hole size > 30" because no prior casing is set yet)
+  if (!hideCasingCapacityCard) {
+    let sec3Rows = `
       <tr>
-        <td>DC 2 in Casing</td>
+        <td>DC 1 in Casing</td>
         <td>${prevCasing}"</td>
-        <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-dc2-input" value="${convertCapacity(getSafeCasCap('DC2', 'DC', state.drillstring.dcSize2), state.globalUnit).toFixed(5)}"></td>
+        <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-dc-input" value="${convertCapacity(getSafeCasCap('DC', 'DC', state.drillstring.dcSize), state.globalUnit).toFixed(5)}"></td>
       </tr>
     `;
-  }
-  if (parseInt(state.drillstring.dcType) === 3) {
+    if (parseInt(state.drillstring.dcType) >= 2) {
+      sec3Rows += `
+        <tr>
+          <td>DC 2 in Casing</td>
+          <td>${prevCasing}"</td>
+          <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-dc2-input" value="${convertCapacity(getSafeCasCap('DC2', 'DC', state.drillstring.dcSize2), state.globalUnit).toFixed(5)}"></td>
+        </tr>
+      `;
+    }
+    if (parseInt(state.drillstring.dcType) === 3) {
+      sec3Rows += `
+        <tr>
+          <td>DC 3 in Casing</td>
+          <td>${prevCasing}"</td>
+          <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-dc3-input" value="${convertCapacity(getSafeCasCap('DC3', 'DC', state.drillstring.dcSize3), state.globalUnit).toFixed(5)}"></td>
+        </tr>
+      `;
+    }
     sec3Rows += `
       <tr>
-        <td>DC 3 in Casing</td>
+        <td>HWDP in Casing</td>
         <td>${prevCasing}"</td>
-        <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-dc3-input" value="${convertCapacity(getSafeCasCap('DC3', 'DC', state.drillstring.dcSize3), state.globalUnit).toFixed(5)}"></td>
+        <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-hwdp-input" value="${convertCapacity(getSafeCasCap('HWDP', 'HWDP', state.drillstring.hwdpSize), state.globalUnit).toFixed(5)}"></td>
       </tr>
-    `;
-  }
-  sec3Rows += `
-    <tr>
-      <td>HWDP in Casing</td>
-      <td>${prevCasing}"</td>
-      <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-hwdp-input" value="${convertCapacity(getSafeCasCap('HWDP', 'HWDP', state.drillstring.hwdpSize), state.globalUnit).toFixed(5)}"></td>
-    </tr>
-    <tr>
-      <td>DP 1 in Casing</td>
-      <td>${prevCasing}"</td>
-      <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-dp-input" value="${convertCapacity(getSafeCasCap('DP', 'DP', state.drillstring.dpSize), state.globalUnit).toFixed(5)}"></td>
-    </tr>
-  `;
-  if (parseInt(state.drillstring.dpType) >= 2) {
-    sec3Rows += `
       <tr>
-        <td>DP 2 in Casing</td>
+        <td>DP 1 in Casing</td>
         <td>${prevCasing}"</td>
-        <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-dp2-input" value="${convertCapacity(getSafeCasCap('DP2', 'DP', state.drillstring.dpSize2), state.globalUnit).toFixed(5)}"></td>
+        <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-dp-input" value="${convertCapacity(getSafeCasCap('DP', 'DP', state.drillstring.dpSize), state.globalUnit).toFixed(5)}"></td>
       </tr>
     `;
-  }
-  if (parseInt(state.drillstring.dpType) === 3) {
-    sec3Rows += `
-      <tr>
-        <td>DP 3 in Casing</td>
-        <td>${prevCasing}"</td>
-        <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-dp3-input" value="${convertCapacity(getSafeCasCap('DP3', 'DP', state.drillstring.dpSize3), state.globalUnit).toFixed(5)}"></td>
-      </tr>
-    `;
-  }
+    if (parseInt(state.drillstring.dpType) >= 2) {
+      sec3Rows += `
+        <tr>
+          <td>DP 2 in Casing</td>
+          <td>${prevCasing}"</td>
+          <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-dp2-input" value="${convertCapacity(getSafeCasCap('DP2', 'DP', state.drillstring.dpSize2), state.globalUnit).toFixed(5)}"></td>
+        </tr>
+      `;
+    }
+    if (parseInt(state.drillstring.dpType) === 3) {
+      sec3Rows += `
+        <tr>
+          <td>DP 3 in Casing</td>
+          <td>${prevCasing}"</td>
+          <td style="text-align:right"><input type="number" step="any" class="table-input" id="cas-dp3-input" value="${convertCapacity(getSafeCasCap('DP3', 'DP', state.drillstring.dpSize3), state.globalUnit).toFixed(5)}"></td>
+        </tr>
+      `;
+    }
 
-  const sec3 = document.createElement('div');
-  sec3.className = 'content-card';
-  sec3.innerHTML = `
-    <h3 style="font-size:0.95rem; margin-bottom:12px; font-weight:600;">${t('Casing Annular Capacity', 'Casing Annular Capacity')} (${prevCasing}")</h3>
-    <div class="table-responsive">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>${t('Tubular Segment', 'Tubular Segment')}</th>
-            <th>${t('Casing size', 'Casing size')}</th>
-            <th style="text-align:right">${t('Annular Capacity', 'Annular Capacity')} (${unitLabel})</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${sec3Rows}
-        </tbody>
-      </table>
-    </div>
-  `;
-  container.appendChild(sec3);
+    const sec3 = document.createElement('div');
+    sec3.className = 'content-card';
+    sec3.innerHTML = `
+      <h3 style="font-size:0.95rem; margin-bottom:12px; font-weight:600;">${t('Casing Annular Capacity', 'Casing Annular Capacity')} (${prevCasing}")</h3>
+      <div class="table-responsive">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>${t('Tubular Segment', 'Tubular Segment')}</th>
+              <th>${t('Casing size', 'Casing size')}</th>
+              <th style="text-align:right">${t('Annular Capacity', 'Annular Capacity')} (${unitLabel})</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sec3Rows}
+          </tbody>
+        </table>
+      </div>
+    `;
+    container.appendChild(sec3);
+  }
 
   // SECTION 4: Subsea Annular Volume between Riser and DP
   if (state.flowType === 'subsea' && state.hasRiser !== false) {
@@ -5425,21 +5449,26 @@ function renderReferenceValues() {
       state.reference.openHoleAnnular.DC3 = convertCapacityBack(getVal('oh-dc3-input', convertCapacity(state.reference.openHoleAnnular.DC3 || 0, state.globalUnit)), state.globalUnit);
     }
 
-    // Save Casing capacities
-    state.reference.casingAnnular.DP = convertCapacityBack(getVal('cas-dp-input', convertCapacity(state.reference.casingAnnular.DP || 0, state.globalUnit)), state.globalUnit);
-    if (container.querySelector('#' + 'cas-dp2-input')) {
-      state.reference.casingAnnular.DP2 = convertCapacityBack(getVal('cas-dp2-input', convertCapacity(state.reference.casingAnnular.DP2 || 0, state.globalUnit)), state.globalUnit);
-    }
-    if (container.querySelector('#' + 'cas-dp3-input')) {
-      state.reference.casingAnnular.DP3 = convertCapacityBack(getVal('cas-dp3-input', convertCapacity(state.reference.casingAnnular.DP3 || 0, state.globalUnit)), state.globalUnit);
-    }
-    state.reference.casingAnnular.HWDP = convertCapacityBack(getVal('cas-hwdp-input', convertCapacity(state.reference.casingAnnular.HWDP || 0, state.globalUnit)), state.globalUnit);
-    state.reference.casingAnnular.DC = convertCapacityBack(getVal('cas-dc-input', convertCapacity(state.reference.casingAnnular.DC || 0, state.globalUnit)), state.globalUnit);
-    if (container.querySelector('#' + 'cas-dc2-input')) {
-      state.reference.casingAnnular.DC2 = convertCapacityBack(getVal('cas-dc2-input', convertCapacity(state.reference.casingAnnular.DC2 || 0, state.globalUnit)), state.globalUnit);
-    }
-    if (container.querySelector('#' + 'cas-dc3-input')) {
-      state.reference.casingAnnular.DC3 = convertCapacityBack(getVal('cas-dc3-input', convertCapacity(state.reference.casingAnnular.DC3 || 0, state.globalUnit)), state.globalUnit);
+    // Save Casing capacities (default to 0 when Casing Annular Capacity card is hidden for hole size > 30")
+    if (hideCasingCapacityCard) {
+      state.reference.casingAnnular = { DC: 0, DC2: 0, DC3: 0, HWDP: 0, DP: 0, DP2: 0, DP3: 0 };
+    } else {
+      if (!state.reference.casingAnnular) state.reference.casingAnnular = {};
+      state.reference.casingAnnular.DP = convertCapacityBack(getVal('cas-dp-input', convertCapacity(state.reference.casingAnnular.DP || 0, state.globalUnit)), state.globalUnit);
+      if (container.querySelector('#' + 'cas-dp2-input')) {
+        state.reference.casingAnnular.DP2 = convertCapacityBack(getVal('cas-dp2-input', convertCapacity(state.reference.casingAnnular.DP2 || 0, state.globalUnit)), state.globalUnit);
+      }
+      if (container.querySelector('#' + 'cas-dp3-input')) {
+        state.reference.casingAnnular.DP3 = convertCapacityBack(getVal('cas-dp3-input', convertCapacity(state.reference.casingAnnular.DP3 || 0, state.globalUnit)), state.globalUnit);
+      }
+      state.reference.casingAnnular.HWDP = convertCapacityBack(getVal('cas-hwdp-input', convertCapacity(state.reference.casingAnnular.HWDP || 0, state.globalUnit)), state.globalUnit);
+      state.reference.casingAnnular.DC = convertCapacityBack(getVal('cas-dc-input', convertCapacity(state.reference.casingAnnular.DC || 0, state.globalUnit)), state.globalUnit);
+      if (container.querySelector('#' + 'cas-dc2-input')) {
+        state.reference.casingAnnular.DC2 = convertCapacityBack(getVal('cas-dc2-input', convertCapacity(state.reference.casingAnnular.DC2 || 0, state.globalUnit)), state.globalUnit);
+      }
+      if (container.querySelector('#' + 'cas-dc3-input')) {
+        state.reference.casingAnnular.DC3 = convertCapacityBack(getVal('cas-dc3-input', convertCapacity(state.reference.casingAnnular.DC3 || 0, state.globalUnit)), state.globalUnit);
+      }
     }
 
     // Subsea specific saves

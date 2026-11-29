@@ -97,6 +97,15 @@
   }
 
   /**
+   * Determine whether the Reference Values "Casing Annular Capacity" card should be hidden
+   * (no prior casing is set yet when active hole size > 30").
+   */
+  function shouldHideCasingCapacityCard(holeSize) {
+    const hSize = parseFloat(holeSize);
+    return Number.isFinite(hSize) && Number(hSize) > 30;
+  }
+
+  /**
    * Helper: overlap between segment [pStart, pEnd] and interval [sStart, sEnd]
    */
   function getIntersect(pStart, pEnd, sStart, sEnd) {
@@ -2262,6 +2271,7 @@
     isZeroShoeAllowedHole,
     isRiserlessSpudHole,
     isTopHoleSpud,
+    shouldHideCasingCapacityCard,
     roundKmw,
     calculateVolumesAndStrokes,
     calculateMarineSegmentVolumes,

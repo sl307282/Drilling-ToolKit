@@ -1676,6 +1676,43 @@ assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'surface', shoeTV
 assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'surface', shoeTVD: '200', shoeMD: '200' }), false, '200/200 shows Kill Sheet');
 assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'subsea', shoeTVD: '0', shoeMD: '0' }), false, 'Subsea handled by riserless/with-riser flags');
 
+// 18.5 Hide Casing Annular Capacity card (> 30") & zeroed casingAnnular engine safety
+assert.strictEqual(typeof WellControlEngine.shouldHideCasingCapacityCard, 'function', 'shouldHideCasingCapacityCard exported');
+assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('42'), true, '42" hides Casing Annular Capacity');
+assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard(36), true, '36" hides Casing Annular Capacity');
+assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('32.5'), true, 'Custom 32.5" > 30 hides Casing Annular Capacity');
+assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('30'), false, '30" keeps Casing Annular Capacity (must be > 30)');
+assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('26'), false, '26" keeps Casing Annular Capacity');
+assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('17.5'), false, '17.5" keeps Casing Annular Capacity');
+assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('12.25'), false, '12.25" keeps Casing Annular Capacity');
+assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('8.5'), false, '8.5" keeps Casing Annular Capacity');
+
+// Engine safely calculates with casingAnnular defaulted to 0 for > 30" top-hole
+const zeroCasRef = {
+  capacities: { DC: 0.02, HWDP: 0.03, DP: 0.06 },
+  openHoleAnnular: { DC: 0.90, HWDP: 0.95, DP: 0.95 },
+  casingAnnular: { DC: 0, DC2: 0, DC3: 0, HWDP: 0, DP: 0, DP2: 0, DP3: 0 },
+  riserAnnular: 0,
+  chokeCapacity: 0,
+  pumpOutput: 0.1
+};
+const jackup36ZeroCas = WellControlEngine.calculateVolumesAndStrokes({
+  flowType: 'surface', rigType: 'JACKUP', holeSize: 36,
+  holeTVD: 800, holeMD: 800, shoeTVD: 0, shoeMD: 0,
+  dcLength: 100, hwdpLength: 100, dpLength: 600, spm: 60
+}, zeroCasRef);
+assert.strictEqual(jackup36ZeroCas.casingAnnularVolume, 0);
+assert.ok(jackup36ZeroCas.openHoleVolume > 0 && Number.isFinite(jackup36ZeroCas.totalCycleStrokes));
+
+const riserless42ZeroCas = WellControlEngine.calculateMarineSegmentVolumes({
+  holeSize: 42, casingID: 34, airGap: 25, waterDepth: 300, seabedDepth: 325,
+  returnsMode: 'riserless', hasRiser: false, holeMD: 800, shoeMD: 0,
+  dcLength: 100, hwdpLength: 50, dpLength: 650, pumpOutput: 0.1176, spm: 60
+}, zeroCasRef, { useRefCapacities: true });
+assert.strictEqual(riserless42ZeroCas.volumes.casedAnnularVolume, 0);
+assert.strictEqual(riserless42ZeroCas.volumes.casedGeometricVolume, 0);
+assert.ok(riserless42ZeroCas.volumes.openHoleAnnularVolume > 0 && Number.isFinite(riserless42ZeroCas.strokes.totalCycleStrokes));
+
 console.log('PASSED: Surface Stack top-hole zero-shoe (Land > 20" & Jackup > 30") verified!\n');
 
 console.log('====================================================');
