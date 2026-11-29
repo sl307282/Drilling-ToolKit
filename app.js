@@ -5349,8 +5349,12 @@ function renderReferenceValues() {
   if (state.flowType === 'surface' && state.rigType === 'JACKUP' && (parseFloat(state.selectedHoleSize || state.customHoleSize) >= 36)) {
     const secConductor = document.createElement('div');
     secConductor.className = 'content-card';
+    const condDescText = state.globalUnit === 'bbl/ft'
+      ? t('Outer pipe from seabed mudline to surface BOP (0 ft – Mudline), used when Surface Conductor / Tie-Back is toggled ON.', 'Outer pipe from seabed mudline to surface BOP (0 ft – Mudline), used when Surface Conductor / Tie-Back is toggled ON.')
+      : t('Outer pipe from seabed mudline to surface BOP (0 m – Mudline), used when Surface Conductor / Tie-Back is toggled ON.', 'Outer pipe from seabed mudline to surface BOP (0 m – Mudline), used when Surface Conductor / Tie-Back is toggled ON.');
     secConductor.innerHTML = `
-      <h3 style="font-size:0.95rem; margin-bottom:12px; font-weight:600;">${t('Surface Conductor / Tie-Back Annular Capacity', 'Surface Conductor / Tie-Back Annular Capacity')}</h3>
+      <h3 style="font-size:0.95rem; margin-bottom:4px; font-weight:600;">${t('Surface Conductor / Tie-Back Annular Capacity', 'Surface Conductor / Tie-Back Annular Capacity')}</h3>
+      <p class="wc-jackup-ref-desc">${condDescText}</p>
       <div class="table-responsive">
         <table class="data-table">
           <thead>
@@ -6062,15 +6066,26 @@ function renderCalculations() {
           ${editIcon}
         </div>
       </div>
-      <div id="jackup-mudline-readout" style="padding:6px 10px; background:var(--card-bg); border-radius:6px; font-size:0.75rem; color:var(--text-secondary); margin-bottom:10px; border:1px solid var(--border-color);">
-        ${t('Depth below mudline', 'Depth below mudline')}: <strong id="jackup-mudline-val">--</strong> ${dUnit}
+      <div id="jackup-mudline-readout" class="wc-jackup-mudline-readout">
+        <span>${t('Mudline (RKB)', 'Mudline (RKB)')}: <strong id="jackup-mudline-depth">--</strong> ${dUnit}</span>
+        <span>${t('Shoe below mudline', 'Shoe below mudline')}: <strong id="jackup-mudline-val">--</strong> ${dUnit}</span>
       </div>
-      <div class="switch-row" style="display:flex; justify-content:space-between; align-items:center; padding-top:6px; border-top:1px dashed var(--border-color);">
-        <label style="margin-bottom:0; font-size:0.75rem; font-weight:600; text-transform:uppercase; color:var(--text-primary);">${t('Surface Conductor / Tie-Back', 'Surface Conductor / Tie-Back')}</label>
-        <label class="switch" style="margin-bottom:0;">
-          <input type="checkbox" id="jackup-conductor-toggle" ${state.calcInputs.hasSurfaceConductor ? 'checked' : ''}>
-          <span class="slider round"></span>
-        </label>
+      <div id="jackup-conductor-box" class="wc-jackup-cond-box${state.calcInputs.hasSurfaceConductor ? ' is-on' : ' is-off'}">
+        <div class="switch-row wc-jackup-cond-header">
+          <div class="wc-jackup-cond-title-wrap">
+            <label for="jackup-conductor-toggle" class="wc-jackup-cond-label">${t('Surface Conductor / Tie-Back', 'Surface Conductor / Tie-Back')}</label>
+            <span id="jackup-conductor-badge" class="wc-tiny-chip${state.calcInputs.hasSurfaceConductor ? '' : ' is-off'}">${state.calcInputs.hasSurfaceConductor ? t('ON', 'ON') : t('Optional', 'Optional')}</span>
+            <span class="wc-info-tip-anchor">
+              <button type="button" class="wc-info-tip-btn" title="${t('Outer pipe connecting seabed mudline back to the Jackup surface BOP (0 to Mudline). Splits Cased Hole into Conductor (0 – Mudline) and Casing (Mudline – Shoe) when Shoe > Mudline.', 'Outer pipe connecting seabed mudline back to the Jackup surface BOP (0 to Mudline). Splits Cased Hole into Conductor (0 – Mudline) and Casing (Mudline – Shoe) when Shoe > Mudline.')}" aria-label="${t('What is Surface Conductor / Tie-Back?', 'What is Surface Conductor / Tie-Back?')}" aria-expanded="false">i</button>
+              <span class="wc-info-popover" role="tooltip">${t('Outer pipe connecting seabed mudline back to the Jackup surface BOP (0 to Mudline). Splits Cased Hole into Conductor (0 – Mudline) and Casing (Mudline – Shoe) when Shoe > Mudline.', 'Outer pipe connecting seabed mudline back to the Jackup surface BOP (0 to Mudline). Splits Cased Hole into Conductor (0 – Mudline) and Casing (Mudline – Shoe) when Shoe > Mudline.')}</span>
+            </span>
+          </div>
+          <label class="switch" style="margin-bottom:0; flex-shrink:0;">
+            <input type="checkbox" id="jackup-conductor-toggle" ${state.calcInputs.hasSurfaceConductor ? 'checked' : ''}>
+            <span class="slider round"></span>
+          </label>
+        </div>
+        <div id="jackup-conductor-note" class="wc-jackup-cond-note"></div>
       </div>
     </div>
     ` : ''}
@@ -7020,22 +7035,93 @@ function renderCalculations() {
     el.addEventListener('change', () => handleStringComponentInput(compKey));
   });
 
-  // Mudline Readout updater for Jackup
+  // Mudline Readout & Surface Conductor / Tie-Back Highlight updater for Jackup
   const updateMudlineReadout = () => {
     const airGapVal = parseFloat(container.querySelector('#air-gap-calc')?.value) || 0;
     const waterDepthVal = parseFloat(container.querySelector('#water-depth-calc')?.value) || 0;
+    const mudlineVal = airGapVal + waterDepthVal;
     const shoeTvdVal = parseFloat(container.querySelector('#shoe-tvd-calc')?.value) || 0;
+    const shoeMdVal = parseFloat(container.querySelector('#shoe-md-calc')?.value) || shoeTvdVal;
+
+    const mudlineDepthEl = container.querySelector('#jackup-mudline-depth');
+    if (mudlineDepthEl) {
+      mudlineDepthEl.textContent = (airGapVal > 0 || waterDepthVal > 0) ? mudlineVal.toFixed(1) : '--';
+    }
     const mudlineEl = container.querySelector('#jackup-mudline-val');
     if (mudlineEl) {
       if (shoeTvdVal > 0 && (airGapVal > 0 || waterDepthVal > 0)) {
-        const depthBelow = shoeTvdVal - airGapVal - waterDepthVal;
+        const depthBelow = shoeTvdVal - mudlineVal;
         mudlineEl.textContent = depthBelow.toFixed(1);
       } else {
         mudlineEl.textContent = '--';
       }
     }
+
+    const condBoxEl = container.querySelector('#jackup-conductor-box');
+    const condBadgeEl = container.querySelector('#jackup-conductor-badge');
+    const condNoteEl = container.querySelector('#jackup-conductor-note');
+    const condToggleInput = container.querySelector('#jackup-conductor-toggle');
+    if (condBoxEl && condNoteEl && condToggleInput) {
+      const isChecked = !!condToggleInput.checked;
+      condBoxEl.classList.remove('is-off', 'is-on', 'is-active', 'is-spud');
+      if (condBadgeEl) condBadgeEl.classList.remove('is-off', 'is-active', 'is-spud');
+
+      const fmtD = (v) => `${Math.round(v * 10) / 10} ${dUnit}`;
+      if (!isChecked) {
+        condBoxEl.classList.add('is-off');
+        if (condBadgeEl) {
+          condBadgeEl.textContent = t('Optional', 'Optional');
+          condBadgeEl.classList.add('is-off');
+        }
+        condNoteEl.textContent = t(
+          'Outer pipe from seabed (Mudline) up to the surface BOP (0). Turn ON when a tie-back conductor and deeper Shoe > Mudline are set.',
+          'Outer pipe from seabed (Mudline) up to the surface BOP (0). Turn ON when a tie-back conductor and deeper Shoe > Mudline are set.'
+        );
+      } else if (shoeMdVal <= 0) {
+        condBoxEl.classList.add('is-spud');
+        if (condBadgeEl) {
+          condBadgeEl.textContent = t('Spud (Shoe = 0)', 'Spud (Shoe = 0)');
+          condBadgeEl.classList.add('is-spud');
+        }
+        condNoteEl.textContent = t(
+          'Outer pipe from seabed to surface BOP. Inactive while Shoe = 0 (top-hole spud); enter a Shoe depth > Mudline to split conductor & casing zones.',
+          'Outer pipe from seabed to surface BOP. Inactive while Shoe = 0 (top-hole spud); enter a Shoe depth > Mudline to split conductor & casing zones.'
+        );
+      } else if (mudlineVal <= 0) {
+        condBoxEl.classList.add('is-on');
+        if (condBadgeEl) {
+          condBadgeEl.textContent = t('ON', 'ON');
+        }
+        condNoteEl.textContent = t(
+          'Enter Air Gap & Water Depth above to compute Mudline and split Conductor (0 – Mudline) vs Casing (Mudline – Shoe).',
+          'Enter Air Gap & Water Depth above to compute Mudline and split Conductor (0 – Mudline) vs Casing (Mudline – Shoe).'
+        );
+      } else if (shoeMdVal <= mudlineVal) {
+        condBoxEl.classList.add('is-spud');
+        if (condBadgeEl) {
+          condBadgeEl.textContent = t('Check Shoe', 'Check Shoe');
+          condBadgeEl.classList.add('is-spud');
+        }
+        condNoteEl.textContent = `Set Shoe MD deeper than Mudline (${fmtD(mudlineVal)}) to split Conductor (0 – ${fmtD(mudlineVal)}) & Casing below mudline.`;
+      } else {
+        condBoxEl.classList.add('is-active');
+        if (condBadgeEl) {
+          condBadgeEl.textContent = t('Active Split', 'Active Split');
+          condBadgeEl.classList.add('is-active');
+        }
+        condNoteEl.textContent = `Splits cased returns into Conductor (0 – ${fmtD(mudlineVal)}) + Casing (${fmtD(mudlineVal)} – ${fmtD(shoeMdVal)}).`;
+      }
+    }
   };
   updateMudlineReadout();
+
+  if (container.querySelector('#jackup-marine-card')) {
+    [shoeTEl, shoeMEl].forEach((el) => {
+      if (!el) return;
+      el.addEventListener('input', updateMudlineReadout);
+      el.addEventListener('change', updateMudlineReadout);
+    });
+  }
 
   const airGapEl = container.querySelector('#air-gap-calc');
   if (airGapEl) {
@@ -7057,6 +7143,7 @@ function renderCalculations() {
   if (condToggleEl) {
     condToggleEl.addEventListener('change', () => {
       syncStateFromInputs();
+      updateMudlineReadout();
       runCalculationsEngine();
     });
   }
