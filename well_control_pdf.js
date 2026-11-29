@@ -426,8 +426,8 @@
         <td style="${tdVal}"><span class="val-bidi">${reportData.depthBelowMudline_m ? `${reportData.depthBelowMudline_m.toFixed(1)} ${uM}` : naText}</span></td>
       </tr>`);
       geomRows.push(`<tr>
-        <td style="${tdLabel}">${t('Surface Conductor / Tie-back', 'Surface Conductor / Tie-back')}</td>
-        <td style="${tdVal}">${reportData.hasSurfaceConductor ? t('YES (Active to mudline)', 'YES (Active to mudline)') : t('NO', 'NO')}</td>
+        <td style="${tdLabel}">${t('Top-Hole Returns', 'Top-Hole Returns')}</td>
+        <td style="${tdVal}">${t('To Seabed (Mudline)', 'To Seabed (Mudline)')}</td>
         <td style="${tdLabel}">${t('BOP Position', 'BOP Position')}</td>
         <td style="${tdVal}">${t('Surface', 'Surface')}</td>
       </tr>`);

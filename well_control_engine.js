@@ -58,20 +58,32 @@
   const FACTOR_US = CFG.PRESSURE_FACTOR_US || 0.052;
 
   /**
+   * Shared predicate: determines whether Jackup top-hole mode applies (hole size >= 30"),
+   * where marine elevations are used and returns discharge at seabed (Mudline).
+   */
+  function isJackupTopHole({ flowType = '', rigType = '', holeSize = 0 } = {}) {
+    if (flowType === 'subsea') return false;
+    const minH = (CFG.JACKUP_MARINE_ELEVATION_MIN_HOLE_IN !== undefined) ? CFG.JACKUP_MARINE_ELEVATION_MIN_HOLE_IN : 30;
+    const rt = String(rigType || '').toUpperCase();
+    const hSize = parseFloat(holeSize) || 0;
+    return rt === 'JACKUP' && hSize >= minH;
+  }
+
+  /**
    * Shared predicate: determines whether top-hole / spud zero-shoe mode (Shoe = 0 or blank) is allowed.
-   * - Subsea Riserless: Hole Size > 30" (42", 36", Custom > 30")
-   * - Surface Stack Jackup Rig: Hole Size > 30" (36", 42", Custom > 30")
-   * - Surface Stack Land Rig: Hole Size > 20" (26", 36", Custom > 20")
+   * - Subsea Riserless: Hole Size >= 30" (42", 36", 30", Custom >= 30")
+   * - Surface Stack Jackup Rig: Hole Size >= 30" (36", 42", 30", Custom >= 30")
+   * - Surface Stack Land Rig: Hole Size > 20" (26", 30", 36", Custom > 20")
    */
   function isZeroShoeAllowedHole({ flowType = '', rigType = '', isRiserless = false, holeSize = 0 } = {}) {
     const hSize = parseFloat(holeSize) || 0;
     if (hSize <= 0) return false;
     if (flowType === 'subsea' || isRiserless) {
-      return !!isRiserless && hSize > 30;
+      return !!isRiserless && hSize >= 30;
     }
     const rt = String(rigType || 'LAND').toUpperCase();
     if (rt === 'JACKUP') {
-      return hSize > 30;
+      return hSize >= 30;
     }
     return hSize > 20;
   }
@@ -98,11 +110,11 @@
 
   /**
    * Determine whether the Reference Values "Casing Annular Capacity" card should be hidden
-   * (no prior casing is set yet when active hole size > 30").
+   * (no prior casing is set yet when active hole size >= 30").
    */
   function shouldHideCasingCapacityCard(holeSize) {
     const hSize = parseFloat(holeSize);
-    return Number.isFinite(hSize) && Number(hSize) > 30;
+    return Number.isFinite(hSize) && Number(hSize) >= 30;
   }
 
   /**
@@ -286,19 +298,19 @@
     const dpEnd = dp2Start;
     const dpStart = 0;
 
-    // Zero-shoe spud/top-hole check (> 20" Land, > 30" Jackup/Subsea Riserless when Shoe MD === 0)
+    // Zero-shoe spud/top-hole check (> 20" Land, >= 30" Jackup/Subsea Riserless when Shoe MD === 0)
     const zeroShoeMode = (!Number.isFinite(shoeMD) || shoeMD <= 0) && isZeroShoeAllowedHole({
       flowType,
       rigType,
       isRiserless,
       holeSize: holeOD
     });
-    const jackupSeabedElev = (flowType === 'surface' && String(rigType).toUpperCase() === 'JACKUP')
-      ? (waterDepth + airGap)
-      : 0;
+    const jackupTopHole = isJackupTopHole({ flowType, rigType, holeSize: holeOD });
+    const jackupSeabedElev = jackupTopHole ? (waterDepth + airGap) : 0;
+    const surfaceReturnTop = (jackupTopHole && jackupSeabedElev > 0) ? Math.min(holeMD, jackupSeabedElev) : 0;
     const subSeabedDepth = parseFloat(inputs.seabedDepth !== undefined ? inputs.seabedDepth : ((parseFloat(inputs.airGap) || 0) + (parseFloat(inputs.waterDepth) || 0))) || 0;
     const ohTop = zeroShoeMode
-      ? (flowType === 'surface' ? (jackupSeabedElev > 0 ? Math.min(holeMD, jackupSeabedElev) : 0) : Math.min(holeMD, subSeabedDepth))
+      ? (flowType === 'surface' ? surfaceReturnTop : Math.min(holeMD, subSeabedDepth))
       : shoeMD;
 
     // Open Hole interval: [ohTop, holeMD]
@@ -321,15 +333,17 @@
     let annularVolume = 0;
 
     if (flowType === 'surface') {
-      // Surface casing interval: [0, shoeMD] (0 when zeroShoeMode)
+      // Casing interval: [surfaceReturnTop, shoeMD] (return goes to seabed on Jackup >= 30", else 0m surface; 0 when zeroShoeMode)
       if (!zeroShoeMode) {
-        const dcInCas = getIntersect(dcStart, dcEnd, 0, shoeMD);
-        const dc2InCas = getIntersect(dc2Start, dc2End, 0, shoeMD);
-        const dc3InCas = getIntersect(dc3Start, dc3End, 0, shoeMD);
-        const hwdpInCas = getIntersect(hwdpStart, hwdpEnd, 0, shoeMD);
-        const dp3InCas = getIntersect(dp3Start, dp3End, 0, shoeMD);
-        const dp2InCas = getIntersect(dp2Start, dp2End, 0, shoeMD);
-        const dpInCas = getIntersect(dpStart, dpEnd, 0, shoeMD);
+        const casTop = surfaceReturnTop;
+        const casBottom = Math.max(casTop, shoeMD);
+        const dcInCas = getIntersect(dcStart, dcEnd, casTop, casBottom);
+        const dc2InCas = getIntersect(dc2Start, dc2End, casTop, casBottom);
+        const dc3InCas = getIntersect(dc3Start, dc3End, casTop, casBottom);
+        const hwdpInCas = getIntersect(hwdpStart, hwdpEnd, casTop, casBottom);
+        const dp3InCas = getIntersect(dp3Start, dp3End, casTop, casBottom);
+        const dp2InCas = getIntersect(dp2Start, dp2End, casTop, casBottom);
+        const dpInCas = getIntersect(dpStart, dpEnd, casTop, casBottom);
 
         casingAnnularVolume = (dcInCas * casDcCap) + (dc2InCas * casDcCap2) + (dc3InCas * casDcCap3) +
           (hwdpInCas * casHwdpCap) +
@@ -587,7 +601,7 @@
     // Jackup Marine Elevations Check (Strictly gated by hole size >= JACKUP_MARINE_ELEVATION_MIN_HOLE_IN)
     if (isJackup) {
       const holeSizeVal = parseFloat(inputs.selectedHoleSize || inputs.holeSize || inputs.casingSize) || 0;
-      const minJackupHole = (CFG.JACKUP_MARINE_ELEVATION_MIN_HOLE_IN !== undefined) ? CFG.JACKUP_MARINE_ELEVATION_MIN_HOLE_IN : 36;
+      const minJackupHole = (CFG.JACKUP_MARINE_ELEVATION_MIN_HOLE_IN !== undefined) ? CFG.JACKUP_MARINE_ELEVATION_MIN_HOLE_IN : 30;
       if (holeSizeVal >= minJackupHole) {
         const airGapRaw = inputs.airGap;
         const waterDepthRaw = inputs.waterDepth;
@@ -598,14 +612,14 @@
           alerts.push({
             severity: 'ERROR',
             field: 'airGap',
-            message: 'Air Gap is required and must be greater than 0 for Jackup operations with hole size ≥ 36".'
+            message: 'Air Gap is required and must be greater than 0 for Jackup operations with hole size ≥ 30".'
           });
         }
         if (isNaN(waterDepth) || waterDepth <= 0) {
           alerts.push({
             severity: 'ERROR',
             field: 'waterDepth',
-            message: 'Water Depth is required and must be greater than 0 for Jackup operations with hole size ≥ 36".'
+            message: 'Water Depth is required and must be greater than 0 for Jackup operations with hole size ≥ 30".'
           });
         }
         if (!isNaN(airGap) && airGap > 0 && !isNaN(waterDepth) && waterDepth > 0) {
@@ -1951,6 +1965,24 @@
       }
     }
 
+    // Rule 5b: Jackup top-hole (>= 30") return-to-seabed check
+    if (effectiveFlow === 'surface' && isJackupTopHole({ flowType: 'surface', rigType, holeSize })) {
+      const sb = parseCleanDepthNum(seabedDepth);
+      const wd = parseCleanDepthNum(waterDepth);
+      const ag = parseCleanDepthNum(airGap);
+      const mudline = (Number.isFinite(sb) && sb > 0)
+        ? sb
+        : ((Number.isFinite(wd) && wd > 0 && Number.isFinite(ag) && ag >= 0) ? (wd + ag) : 0);
+      if (mudline > 0) {
+        if (Number.isFinite(hMD) && hMD > 0 && mudline >= hMD) {
+          addErr('holeMD', 'Hole MD must be greater than seabed depth');
+        }
+        if (!bypassZeroShoeRequirement && Number.isFinite(sMD) && sMD > 0 && mudline >= sMD) {
+          addErr('shoeMD', 'Shoe is above the seabed');
+        }
+      }
+    }
+
     // Rule 6: With-Riser mode - waterDepth > 0, airGap >= 0, riserLength (BOP depth) > 0, shoeMD > riserLength, holeMD > shoeMD
     if (isWithRiser) {
       const wdTrim = waterDepth === undefined || waterDepth === null ? '' : String(waterDepth).trim();
@@ -2268,6 +2300,7 @@
 
   return {
     getIntersect,
+    isJackupTopHole,
     isZeroShoeAllowedHole,
     isRiserlessSpudHole,
     isTopHoleSpud,

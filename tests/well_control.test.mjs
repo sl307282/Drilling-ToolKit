@@ -501,9 +501,15 @@ const jackup17 = {
 const j17Alerts = WellControlEngine.validateWellControlInputs(jackup17);
 assert.strictEqual(j17Alerts.filter(a => a.severity === 'ERROR').length, 0, 'Jackup < 36" should not require marine elevations');
 
-// Case 5: Custom 40" vs Custom 30"
-assert.ok(40 >= WellControlConfig.JACKUP_MARINE_ELEVATION_MIN_HOLE_IN, 'Custom 40" >= 36"');
-assert.ok(30 < WellControlConfig.JACKUP_MARINE_ELEVATION_MIN_HOLE_IN, 'Custom 30" < 36"');
+// Case 5: Custom 30" (top-hole >= 30") vs Custom 26" (< 30")
+assert.ok(30 >= WellControlConfig.JACKUP_MARINE_ELEVATION_MIN_HOLE_IN, 'Custom 30" >= 30"');
+assert.ok(26 < WellControlConfig.JACKUP_MARINE_ELEVATION_MIN_HOLE_IN, 'Custom 26" < 30"');
+const j30BlankWater = WellControlEngine.validateWellControlInputs({
+  ...jackup36Valid,
+  holeSize: 30,
+  waterDepth: 0
+});
+assert.ok(j30BlankWater.some(a => a.severity === 'ERROR' && a.field === 'waterDepth'), 'Jackup 30" must require Water Depth');
 
 console.log('PASSED: Jackup gating rules and marine elevation logic verified!\n');
 
@@ -1530,11 +1536,12 @@ assert.strictEqual(spud42Math.volumes.casedAnnularVolume, 0);
 console.log('PASSED: Subsea Riserless spud/conductor (> 30") validation and open-hole math verified!\n');
 
 // -----------------------------------------------------------------
-// TEST 18: SURFACE STACK TOP-HOLE ZERO-SHOE (LAND > 20" & JACKUP > 30")
+// TEST 18: SURFACE STACK TOP-HOLE ZERO-SHOE (LAND > 20" & JACKUP >= 30" SEABED RETURNS)
 // -----------------------------------------------------------------
-console.log('--- TEST 18: Surface Stack Top-Hole Zero-Shoe (Land > 20" & Jackup > 30") ---');
+console.log('--- TEST 18: Surface Stack Top-Hole (Land > 20" & Jackup >= 30" Seabed Returns) ---');
 
 assert.strictEqual(typeof WellControlEngine.isZeroShoeAllowedHole, 'function', 'isZeroShoeAllowedHole exported');
+assert.strictEqual(typeof WellControlEngine.isJackupTopHole, 'function', 'isJackupTopHole exported');
 
 // 18.1 Shared trigger helper truth table
 assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'surface', rigType: 'LAND', holeSize: 26 }), true, 'Land 26" allows zero shoe');
@@ -1545,12 +1552,15 @@ assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'surface'
 
 assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'surface', rigType: 'JACKUP', holeSize: 36 }), true, 'Jackup 36" allows zero shoe');
 assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'surface', rigType: 'JACKUP', holeSize: 42 }), true, 'Jackup 42" allows zero shoe');
-assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'surface', rigType: 'JACKUP', holeSize: 30 }), false, 'Jackup 30" rejects zero shoe (must be > 30)');
+assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'surface', rigType: 'JACKUP', holeSize: 30 }), true, 'Jackup 30" counts as top-hole drilling (>= 30)');
 assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'surface', rigType: 'JACKUP', holeSize: 26 }), false, 'Jackup 26" rejects zero shoe');
+assert.strictEqual(WellControlEngine.isJackupTopHole({ flowType: 'surface', rigType: 'JACKUP', holeSize: 30 }), true, 'Jackup 30" is Jackup top-hole');
+assert.strictEqual(WellControlEngine.isJackupTopHole({ flowType: 'surface', rigType: 'JACKUP', holeSize: 26 }), false, 'Jackup 26" is not Jackup top-hole');
 
 assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'subsea', isRiserless: true, holeSize: 36 }), true, 'Riserless 36" allows zero shoe');
 assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'subsea', isRiserless: true, holeSize: 42 }), true, 'Riserless 42" allows zero shoe');
-assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'subsea', isRiserless: true, holeSize: 30 }), false, 'Riserless 30" rejects zero shoe');
+assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'subsea', isRiserless: true, holeSize: 30 }), true, 'Riserless 30" counts as top-hole drilling (>= 30)');
+assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'subsea', isRiserless: true, holeSize: 26 }), false, 'Riserless 26" rejects zero shoe');
 assert.strictEqual(WellControlEngine.isZeroShoeAllowedHole({ flowType: 'subsea', isRiserless: false, holeSize: 36 }), false, 'With-Riser 36" never allows zero shoe');
 
 // 18.2 Depth validation on Surface Stack (Land & Jackup)
@@ -1574,9 +1584,15 @@ assert.strictEqual(surfLandCustom22Zero.valid, true, 'Land Custom 22" horizontal
 
 const surfJackup36Zero = WellControlEngine.validateWellboreDepths({
   holeTVD: '800', holeMD: '800', shoeTVD: '0', shoeMD: '0',
-  wellType: 'vertical', flowType: 'surface', rigType: 'JACKUP', holeSize: 36, requirePositive: true
+  wellType: 'vertical', flowType: 'surface', rigType: 'JACKUP', holeSize: 36, waterDepth: '100', airGap: '25', requirePositive: true
 });
 assert.strictEqual(surfJackup36Zero.valid, true, 'Jackup 36" allows Shoe TVD/MD = 0');
+
+const surfJackup30Zero = WellControlEngine.validateWellboreDepths({
+  holeTVD: '800', holeMD: '800', shoeTVD: '0', shoeMD: '0',
+  wellType: 'vertical', flowType: 'surface', rigType: 'JACKUP', holeSize: 30, waterDepth: '100', airGap: '25', requirePositive: true
+});
+assert.strictEqual(surfJackup30Zero.valid, true, 'Jackup 30" allows Shoe TVD/MD = 0');
 
 const surfJackup32Blank = WellControlEngine.validateWellboreDepths({
   holeTVD: '800', holeMD: '800', shoeTVD: '', shoeMD: '',
@@ -1584,8 +1600,23 @@ const surfJackup32Blank = WellControlEngine.validateWellboreDepths({
 });
 assert.strictEqual(surfJackup32Blank.valid, true, 'Jackup Custom 32" allows blank Shoe');
 
+// Jackup >= 30" seabed return validation checks
+const jackupHoleAboveSeabed = WellControlEngine.validateWellboreDepths({
+  holeTVD: '120', holeMD: '120', shoeTVD: '0', shoeMD: '0',
+  wellType: 'vertical', flowType: 'surface', rigType: 'JACKUP', holeSize: 30, waterDepth: '100', airGap: '25', requirePositive: true
+});
+assert.strictEqual(jackupHoleAboveSeabed.valid, false, 'Jackup 30" blocks Hole MD <= mudline (125m)');
+assert.ok(jackupHoleAboveSeabed.byField.holeMD, 'Flags holeMD when <= mudline');
+
+const jackupShoeAboveSeabed = WellControlEngine.validateWellboreDepths({
+  holeTVD: '800', holeMD: '800', shoeTVD: '100', shoeMD: '100',
+  wellType: 'vertical', flowType: 'surface', rigType: 'JACKUP', holeSize: 36, waterDepth: '100', airGap: '25', requirePositive: true
+});
+assert.strictEqual(jackupShoeAboveSeabed.valid, false, 'Jackup 36" blocks non-zero Shoe <= mudline (125m)');
+assert.ok(jackupShoeAboveSeabed.byField.shoeMD, 'Flags shoeMD when <= mudline');
+
 // Smaller hole sizes MUST still reject Shoe = 0
-for (const [rigType, holeSize] of [['LAND', 17.5], ['LAND', 20], ['JACKUP', 26], ['JACKUP', 30]]) {
+for (const [rigType, holeSize] of [['LAND', 17.5], ['LAND', 20], ['JACKUP', 26], ['JACKUP', 17.5]]) {
   const resZero = WellControlEngine.validateWellboreDepths({
     holeTVD: '800', holeMD: '800', shoeTVD: '0', shoeMD: '0',
     wellType: 'vertical', flowType: 'surface', rigType, holeSize, requirePositive: true
@@ -1667,6 +1698,26 @@ assert.strictEqual(jackup36ElevRes.shoeToSurfaceStrokes, 0);
 assert.ok(Math.abs(jackup36ElevRes.bottomsUpStrokes - 3662.5) < 1e-6);
 assert.ok(Number.isFinite(jackup36ElevRes.totalCycleStrokes) && jackup36ElevRes.totalCycleStrokes > 0);
 
+// Jackup 30" WITH Air Gap = 25m, Water Depth = 100m (seabed = 125m), Shoe = 0 -> OH [125..800] = 366.25 bbl
+const jackup30ElevRes = WellControlEngine.calculateVolumesAndStrokes({
+  flowType: 'surface', rigType: 'JACKUP', holeSize: 30,
+  holeTVD: 800, holeMD: 800, shoeTVD: 0, shoeMD: 0,
+  airGap: 25, waterDepth: 100,
+  dcLength: 100, hwdpLength: 100, dpLength: 600, spm: 60
+}, surfZeroRef);
+assert.ok(Math.abs(jackup30ElevRes.openHoleVolume - 366.25) < 1e-6, `Jackup 30" with seabed=125 OH expected 366.25, got ${jackup30ElevRes.openHoleVolume}`);
+assert.strictEqual(jackup30ElevRes.casingAnnularVolume, 0);
+
+// Jackup 30"/36" WITH Shoe = 400m (> seabed 125m): returns STILL go to seabed (Mudline 125m -> Shoe 400m = 275m DP @ 0.99 = 272.25 bbl, NOT 0..400m = 396 bbl)
+const jackup36NonZeroReturnSeabed = WellControlEngine.calculateVolumesAndStrokes({
+  flowType: 'surface', rigType: 'JACKUP', holeSize: 36,
+  holeTVD: 800, holeMD: 800, shoeTVD: 400, shoeMD: 400,
+  airGap: 25, waterDepth: 100,
+  dcLength: 100, hwdpLength: 100, dpLength: 600, spm: 60
+}, surfZeroRef);
+assert.ok(Math.abs(jackup36NonZeroReturnSeabed.openHoleVolume - 215) < 1e-6, 'Jackup 36" OH [400..800] expected 215');
+assert.ok(Math.abs(jackup36NonZeroReturnSeabed.casingAnnularVolume - 272.25) < 1e-6, `Jackup 36" returns go to seabed [125..400]=272.25, got ${jackup36NonZeroReturnSeabed.casingAnnularVolume}`);
+
 // 18.4 Top-Hole Spud Kill Sheet / BOP visibility predicate (Surface Stack)
 assert.strictEqual(typeof WellControlEngine.isTopHoleSpud, 'function', 'isTopHoleSpud exported');
 assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'surface', shoeTVD: '0', shoeMD: '0' }), true, '0/0 is top-hole spud');
@@ -1676,12 +1727,12 @@ assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'surface', shoeTV
 assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'surface', shoeTVD: '200', shoeMD: '200' }), false, '200/200 shows Kill Sheet');
 assert.strictEqual(WellControlEngine.isTopHoleSpud({ flowType: 'subsea', shoeTVD: '0', shoeMD: '0' }), false, 'Subsea handled by riserless/with-riser flags');
 
-// 18.5 Hide Casing Annular Capacity card (> 30") & zeroed casingAnnular engine safety
+// 18.5 Hide Casing Annular Capacity card (>= 30") & zeroed casingAnnular engine safety
 assert.strictEqual(typeof WellControlEngine.shouldHideCasingCapacityCard, 'function', 'shouldHideCasingCapacityCard exported');
 assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('42'), true, '42" hides Casing Annular Capacity');
 assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard(36), true, '36" hides Casing Annular Capacity');
-assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('32.5'), true, 'Custom 32.5" > 30 hides Casing Annular Capacity');
-assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('30'), false, '30" keeps Casing Annular Capacity (must be > 30)');
+assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('32.5'), true, 'Custom 32.5" >= 30 hides Casing Annular Capacity');
+assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('30'), true, '30" hides Casing Annular Capacity (top-hole >= 30)');
 assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('26'), false, '26" keeps Casing Annular Capacity');
 assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('17.5'), false, '17.5" keeps Casing Annular Capacity');
 assert.strictEqual(WellControlEngine.shouldHideCasingCapacityCard('12.25'), false, '12.25" keeps Casing Annular Capacity');

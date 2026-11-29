@@ -235,7 +235,7 @@
       return this.getCustomAnnularCapBblM(holeOrCasingID, pipeOD) * (this.BBL_TO_LITERS || 158.987294928);
     },
 
-    JACKUP_MARINE_ELEVATION_MIN_HOLE_IN: 36,
+    JACKUP_MARINE_ELEVATION_MIN_HOLE_IN: 30,
     JACKUP_SHOE_BELOW_MUDLINE_MIN_M: 30,
 
     LIMITS: {

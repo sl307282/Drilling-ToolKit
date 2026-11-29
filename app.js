@@ -630,17 +630,14 @@ const saveCalculationToHistory = (type, resultsData, warningsList) => {
   const rigType = state.rigType || (state.flowType === 'subsea' ? 'SUBSEA_FLOATER' : 'LAND');
   const storedInputs = JSON.parse(JSON.stringify(state.calcInputs));
   const holeSizeVal = parseFloat(state.selectedHoleSize || state.customHoleSize) || 0;
-  if (state.flowType === 'surface' && (rigType !== 'JACKUP' || holeSizeVal < 36)) {
+  if (state.flowType === 'surface' && (rigType !== 'JACKUP' || holeSizeVal < 30)) {
     delete storedInputs.airGap;
     delete storedInputs.waterDepth;
-    delete storedInputs.hasSurfaceConductor;
-    delete storedInputs.conductorAnnular;
   }
+  delete storedInputs.hasSurfaceConductor;
+  delete storedInputs.conductorAnnular;
   if (state.flowType !== 'subsea' || state.hasRiser === false || state.sectionType === 'riserless') {
     delete storedInputs.riserLengthManual;
-  } else {
-    delete storedInputs.hasSurfaceConductor;
-    delete storedInputs.conductorAnnular;
   }
   delete storedInputs.waterDepth_m;
   delete storedInputs.airGap_m;
@@ -4036,11 +4033,11 @@ function renderHoleSizeSelection() {
         if (state.rigType === newRig) return;
         state.rigType = newRig;
         localStorage.setItem('rigType', newRig);
-        if (newRig === 'LAND' || parseFloat(state.selectedHoleSize) < 36) {
+        if (newRig === 'LAND' || parseFloat(state.selectedHoleSize) < 30) {
           state.calcInputs.airGap = null;
           state.calcInputs.waterDepth = null;
-          state.calcInputs.hasSurfaceConductor = false;
         }
+        state.calcInputs.hasSurfaceConductor = false;
         const curHSize = parseFloat(state.selectedHoleSize || state.customHoleSize) || 0;
         if (typeof WellControlEngine !== 'undefined' && !WellControlEngine.isZeroShoeAllowedHole({ flowType: 'surface', rigType: newRig, holeSize: curHSize })) {
           if (state.calcInputs.shoeTVD === '0' || state.calcInputs.shoeTVD === 0) state.calcInputs.shoeTVD = '';
@@ -4077,11 +4074,11 @@ function renderHoleSizeSelection() {
       card.addEventListener('click', () => {
         state.selectedHoleSize = size.val;
         state.customHoleSize = '';
-        if (parseFloat(size.val) < 36 || state.rigType === 'LAND') {
+        if (parseFloat(size.val) < 30 || state.rigType === 'LAND') {
           state.calcInputs.airGap = null;
           state.calcInputs.waterDepth = null;
-          state.calcInputs.hasSurfaceConductor = false;
         }
+        state.calcInputs.hasSurfaceConductor = false;
         if (typeof WellControlEngine !== 'undefined' && !WellControlEngine.isZeroShoeAllowedHole({ flowType: 'surface', rigType: state.rigType || 'LAND', holeSize: size.val })) {
           if (state.calcInputs.shoeTVD === '0' || state.calcInputs.shoeTVD === 0) state.calcInputs.shoeTVD = '';
           if (state.calcInputs.shoeMD === '0' || state.calcInputs.shoeMD === 0) state.calcInputs.shoeMD = '';
@@ -4135,11 +4132,11 @@ function renderHoleSizeSelection() {
       if (inputVal && parseFloat(inputVal) > 0) {
         state.selectedHoleSize = inputVal;
         state.customHoleSize = inputVal;
-        if (parseFloat(inputVal) < 36 || state.rigType === 'LAND') {
+        if (parseFloat(inputVal) < 30 || state.rigType === 'LAND') {
           state.calcInputs.airGap = null;
           state.calcInputs.waterDepth = null;
-          state.calcInputs.hasSurfaceConductor = false;
         }
+        state.calcInputs.hasSurfaceConductor = false;
         if (typeof WellControlEngine !== 'undefined' && !WellControlEngine.isZeroShoeAllowedHole({ flowType: 'surface', rigType: state.rigType || 'LAND', holeSize: inputVal })) {
           if (state.calcInputs.shoeTVD === '0' || state.calcInputs.shoeTVD === 0) state.calcInputs.shoeTVD = '';
           if (state.calcInputs.shoeMD === '0' || state.calcInputs.shoeMD === 0) state.calcInputs.shoeMD = '';
@@ -5345,38 +5342,6 @@ function renderReferenceValues() {
     container.appendChild(sec4Subsea);
   }
 
-  // Conductor Annular Capacity for Jackup >= 36"
-  if (state.flowType === 'surface' && state.rigType === 'JACKUP' && (parseFloat(state.selectedHoleSize || state.customHoleSize) >= 36)) {
-    const secConductor = document.createElement('div');
-    secConductor.className = 'content-card';
-    const condDescText = state.globalUnit === 'bbl/ft'
-      ? t('Outer pipe from seabed mudline to surface BOP (0 ft – Mudline), used when Surface Conductor / Tie-Back is toggled ON.', 'Outer pipe from seabed mudline to surface BOP (0 ft – Mudline), used when Surface Conductor / Tie-Back is toggled ON.')
-      : t('Outer pipe from seabed mudline to surface BOP (0 m – Mudline), used when Surface Conductor / Tie-Back is toggled ON.', 'Outer pipe from seabed mudline to surface BOP (0 m – Mudline), used when Surface Conductor / Tie-Back is toggled ON.');
-    secConductor.innerHTML = `
-      <h3 style="font-size:0.95rem; margin-bottom:4px; font-weight:600;">${t('Surface Conductor / Tie-Back Annular Capacity', 'Surface Conductor / Tie-Back Annular Capacity')}</h3>
-      <p class="wc-jackup-ref-desc">${condDescText}</p>
-      <div class="table-responsive">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>${t('Conductor Section', 'Conductor Section')}</th>
-              <th>${t('Reference Tubular', 'Reference Tubular')}</th>
-              <th style="text-align:right">${t('Annular Capacity', 'Annular Capacity')} (${unitLabel})</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td>${t('Conductor to DP Annulus', 'Conductor to DP Annulus')}</td>
-              <td>${state.drillstring.dpSize}" DP</td>
-              <td style="text-align:right"><input type="number" step="any" class="table-input" id="conductor-ann-input" value="${convertCapacity(state.reference.conductorAnnular || 164.50, state.globalUnit).toFixed(5)}"></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    `;
-    container.appendChild(secConductor);
-  }
-
   // SECTION 4/5: Pump Output
   const secPump = document.createElement('div');
   secPump.className = 'content-card';
@@ -5489,11 +5454,6 @@ function renderReferenceValues() {
       if (riserCapEl) {
         DB.pipeData.RISER.capacity = convertCapacityBack(getVal('cap-riser-input', convertCapacity(DB.pipeData.RISER.capacity || 0, state.globalUnit)), state.globalUnit);
       }
-    }
-
-    // Jackup conductor save
-    if (container.querySelector('#' + 'conductor-ann-input')) {
-      state.reference.conductorAnnular = convertCapacityBack(getVal('conductor-ann-input', convertCapacity(state.reference.conductorAnnular || 164.50, state.globalUnit)), state.globalUnit);
     }
 
     // Save pump output (convert displayed unit back to L/stroke for internal storage)
@@ -6047,7 +6007,7 @@ function renderCalculations() {
     </div>
     ` : ''}
 
-    ${(state.flowType === 'surface' && state.rigType === 'JACKUP' && (parseFloat(state.selectedHoleSize || state.customHoleSize) >= 36)) ? `
+    ${(state.flowType === 'surface' && state.rigType === 'JACKUP' && (parseFloat(state.selectedHoleSize || state.customHoleSize) >= 30)) ? `
     <div id="jackup-marine-card" class="content-card" style="margin: 15px 0; border-left: 4px solid var(--accent-color); padding: 12px 14px; background: var(--bg-subtle);">
       <h4 style="font-size:0.85rem; font-weight:700; color:var(--text-primary); text-transform:uppercase; margin-bottom:10px;">
         ${t('Marine Elevations (Jackup)', 'Marine Elevations (Jackup)')}
@@ -6070,23 +6030,7 @@ function renderCalculations() {
         <span>${t('Mudline (RKB)', 'Mudline (RKB)')}: <strong id="jackup-mudline-depth">--</strong> ${dUnit}</span>
         <span>${t('Shoe below mudline', 'Shoe below mudline')}: <strong id="jackup-mudline-val">--</strong> ${dUnit}</span>
       </div>
-      <div id="jackup-conductor-box" class="wc-jackup-cond-box${state.calcInputs.hasSurfaceConductor ? ' is-on' : ' is-off'}">
-        <div class="switch-row wc-jackup-cond-header">
-          <div class="wc-jackup-cond-title-wrap">
-            <label for="jackup-conductor-toggle" class="wc-jackup-cond-label">${t('Surface Conductor / Tie-Back', 'Surface Conductor / Tie-Back')}</label>
-            <span id="jackup-conductor-badge" class="wc-tiny-chip${state.calcInputs.hasSurfaceConductor ? '' : ' is-off'}">${state.calcInputs.hasSurfaceConductor ? t('ON', 'ON') : t('Optional', 'Optional')}</span>
-            <span class="wc-info-tip-anchor">
-              <button type="button" class="wc-info-tip-btn" title="${t('Outer pipe connecting seabed mudline back to the Jackup surface BOP (0 to Mudline). Splits Cased Hole into Conductor (0 – Mudline) and Casing (Mudline – Shoe) when Shoe > Mudline.', 'Outer pipe connecting seabed mudline back to the Jackup surface BOP (0 to Mudline). Splits Cased Hole into Conductor (0 – Mudline) and Casing (Mudline – Shoe) when Shoe > Mudline.')}" aria-label="${t('What is Surface Conductor / Tie-Back?', 'What is Surface Conductor / Tie-Back?')}" aria-expanded="false">i</button>
-              <span class="wc-info-popover" role="tooltip">${t('Outer pipe connecting seabed mudline back to the Jackup surface BOP (0 to Mudline). Splits Cased Hole into Conductor (0 – Mudline) and Casing (Mudline – Shoe) when Shoe > Mudline.', 'Outer pipe connecting seabed mudline back to the Jackup surface BOP (0 to Mudline). Splits Cased Hole into Conductor (0 – Mudline) and Casing (Mudline – Shoe) when Shoe > Mudline.')}</span>
-            </span>
-          </div>
-          <label class="switch" style="margin-bottom:0; flex-shrink:0;">
-            <input type="checkbox" id="jackup-conductor-toggle" ${state.calcInputs.hasSurfaceConductor ? 'checked' : ''}>
-            <span class="slider round"></span>
-          </label>
-        </div>
-        <div id="jackup-conductor-note" class="wc-jackup-cond-note"></div>
-      </div>
+      <div class="wc-jackup-seabed-note">${t('Top-hole returns always discharge at the seabed (Mudline).', 'Top-hole returns always discharge at the seabed (Mudline).')}</div>
     </div>
     ` : ''}
 
@@ -6399,7 +6343,6 @@ function renderCalculations() {
         state.calcInputs.riserLengthManual = false;
         state.calcInputs.chokeLength = 0;
         state.calcInputs.bopStatus = 'open';
-        state.calcInputs.hasSurfaceConductor = false;
       } else {
         const riserWdEl = container.querySelector('#riser-water-depth');
         const riserAgEl = container.querySelector('#riser-air-gap');
@@ -6417,12 +6360,11 @@ function renderCalculations() {
         state.calcInputs.rkbGroundElevation = getVal(container.querySelector('#' + 'rkb-elevation-calc'));
       } else if (state.rigType === 'JACKUP') {
         const holeSizeVal = parseFloat(state.selectedHoleSize || state.customHoleSize) || 0;
-        if (holeSizeVal >= 36) {
+        if (holeSizeVal >= 30) {
           state.calcInputs.airGap = getVal(container.querySelector('#' + 'air-gap-calc'));
           state.calcInputs.waterDepth = getVal(container.querySelector('#' + 'water-depth-calc'));
-          const condToggle = container.querySelector('#' + 'jackup-conductor-toggle');
-          state.calcInputs.hasSurfaceConductor = condToggle ? condToggle.checked : false;
         }
+        state.calcInputs.hasSurfaceConductor = false;
       }
     }
 
@@ -6607,6 +6549,8 @@ function renderCalculations() {
   const updateDepthValidationUI = ({ requirePositive = false } = {}) => {
     if (isWithRiserSubsea) syncWithRiserDerivedUI();
     const seabedVal = isRiserlessSubsea ? (container.querySelector('#marine-seabed-depth')?.value || '') : '';
+    const jackupWdVal = container.querySelector('#water-depth-calc')?.value || '';
+    const jackupAgVal = container.querySelector('#air-gap-calc')?.value || '';
     const vRes = WellControlEngine.validateWellboreDepths({
       holeTVD: holeTEl ? holeTEl.value : '',
       holeMD: holeMEl ? holeMEl.value : '',
@@ -6619,8 +6563,8 @@ function renderCalculations() {
       isWithRiser: isWithRiserSubsea,
       holeSize: currentHoleSizeNum,
       seabedDepth: seabedVal,
-      waterDepth: riserWdIn ? riserWdIn.value : '',
-      airGap: riserAgIn ? riserAgIn.value : '',
+      waterDepth: riserWdIn ? riserWdIn.value : jackupWdVal,
+      airGap: riserAgIn ? riserAgIn.value : jackupAgVal,
       riserLength: riserLengthInputEl ? riserLengthInputEl.value : '',
       unitLabel: dUnit,
       requirePositive
@@ -6641,10 +6585,11 @@ function renderCalculations() {
       if (!el) return;
       const flash = depthFlashState[f];
       const errMsg = vRes.byField[f];
-      // In Vertical Well on With Riser, surface shoeMD errors on shoeTVD too if shoeTVD itself has no TVD error
-      const vertMirroredShoeErr = (f === 'shoeTVD' && !errMsg && isWithRiserSubsea && state.calcInputs.wellType === 'vertical' && vRes.byField.shoeMD) ? vRes.byField.shoeMD : '';
+      // In Vertical Well, surface shoeMD / holeMD errors on TVD field too if TVD field itself has no error
+      const vertMirroredShoeErr = (f === 'shoeTVD' && !errMsg && state.calcInputs.wellType === 'vertical' && vRes.byField.shoeMD) ? vRes.byField.shoeMD : '';
+      const vertMirroredHoleErr = (f === 'holeTVD' && !errMsg && state.calcInputs.wellType === 'vertical' && vRes.byField.holeMD) ? vRes.byField.holeMD : '';
 
-      if (errMsg || vertMirroredShoeErr) {
+      if (errMsg || vertMirroredShoeErr || vertMirroredHoleErr) {
         el.classList.add('wc-input-invalid');
       } else {
         el.classList.remove('wc-input-invalid');
@@ -6661,6 +6606,10 @@ function renderCalculations() {
       }
       if (vertMirroredShoeErr) {
         setDepthHint(f, vertMirroredShoeErr, 'error');
+        return;
+      }
+      if (vertMirroredHoleErr) {
+        setDepthHint(f, vertMirroredHoleErr, 'error');
         return;
       }
 
@@ -7035,13 +6984,12 @@ function renderCalculations() {
     el.addEventListener('change', () => handleStringComponentInput(compKey));
   });
 
-  // Mudline Readout & Surface Conductor / Tie-Back Highlight updater for Jackup
+  // Mudline Readout updater for Jackup (>= 30" top-hole drilling)
   const updateMudlineReadout = () => {
     const airGapVal = parseFloat(container.querySelector('#air-gap-calc')?.value) || 0;
     const waterDepthVal = parseFloat(container.querySelector('#water-depth-calc')?.value) || 0;
     const mudlineVal = airGapVal + waterDepthVal;
     const shoeTvdVal = parseFloat(container.querySelector('#shoe-tvd-calc')?.value) || 0;
-    const shoeMdVal = parseFloat(container.querySelector('#shoe-md-calc')?.value) || shoeTvdVal;
 
     const mudlineDepthEl = container.querySelector('#jackup-mudline-depth');
     if (mudlineDepthEl) {
@@ -7054,62 +7002,6 @@ function renderCalculations() {
         mudlineEl.textContent = depthBelow.toFixed(1);
       } else {
         mudlineEl.textContent = '--';
-      }
-    }
-
-    const condBoxEl = container.querySelector('#jackup-conductor-box');
-    const condBadgeEl = container.querySelector('#jackup-conductor-badge');
-    const condNoteEl = container.querySelector('#jackup-conductor-note');
-    const condToggleInput = container.querySelector('#jackup-conductor-toggle');
-    if (condBoxEl && condNoteEl && condToggleInput) {
-      const isChecked = !!condToggleInput.checked;
-      condBoxEl.classList.remove('is-off', 'is-on', 'is-active', 'is-spud');
-      if (condBadgeEl) condBadgeEl.classList.remove('is-off', 'is-active', 'is-spud');
-
-      const fmtD = (v) => `${Math.round(v * 10) / 10} ${dUnit}`;
-      if (!isChecked) {
-        condBoxEl.classList.add('is-off');
-        if (condBadgeEl) {
-          condBadgeEl.textContent = t('Optional', 'Optional');
-          condBadgeEl.classList.add('is-off');
-        }
-        condNoteEl.textContent = t(
-          'Outer pipe from seabed (Mudline) up to the surface BOP (0). Turn ON when a tie-back conductor and deeper Shoe > Mudline are set.',
-          'Outer pipe from seabed (Mudline) up to the surface BOP (0). Turn ON when a tie-back conductor and deeper Shoe > Mudline are set.'
-        );
-      } else if (shoeMdVal <= 0) {
-        condBoxEl.classList.add('is-spud');
-        if (condBadgeEl) {
-          condBadgeEl.textContent = t('Spud (Shoe = 0)', 'Spud (Shoe = 0)');
-          condBadgeEl.classList.add('is-spud');
-        }
-        condNoteEl.textContent = t(
-          'Outer pipe from seabed to surface BOP. Inactive while Shoe = 0 (top-hole spud); enter a Shoe depth > Mudline to split conductor & casing zones.',
-          'Outer pipe from seabed to surface BOP. Inactive while Shoe = 0 (top-hole spud); enter a Shoe depth > Mudline to split conductor & casing zones.'
-        );
-      } else if (mudlineVal <= 0) {
-        condBoxEl.classList.add('is-on');
-        if (condBadgeEl) {
-          condBadgeEl.textContent = t('ON', 'ON');
-        }
-        condNoteEl.textContent = t(
-          'Enter Air Gap & Water Depth above to compute Mudline and split Conductor (0 – Mudline) vs Casing (Mudline – Shoe).',
-          'Enter Air Gap & Water Depth above to compute Mudline and split Conductor (0 – Mudline) vs Casing (Mudline – Shoe).'
-        );
-      } else if (shoeMdVal <= mudlineVal) {
-        condBoxEl.classList.add('is-spud');
-        if (condBadgeEl) {
-          condBadgeEl.textContent = t('Check Shoe', 'Check Shoe');
-          condBadgeEl.classList.add('is-spud');
-        }
-        condNoteEl.textContent = `Set Shoe MD deeper than Mudline (${fmtD(mudlineVal)}) to split Conductor (0 – ${fmtD(mudlineVal)}) & Casing below mudline.`;
-      } else {
-        condBoxEl.classList.add('is-active');
-        if (condBadgeEl) {
-          condBadgeEl.textContent = t('Active Split', 'Active Split');
-          condBadgeEl.classList.add('is-active');
-        }
-        condNoteEl.textContent = `Splits cased returns into Conductor (0 – ${fmtD(mudlineVal)}) + Casing (${fmtD(mudlineVal)} – ${fmtD(shoeMdVal)}).`;
       }
     }
   };
@@ -7128,6 +7020,7 @@ function renderCalculations() {
     airGapEl.addEventListener('input', () => {
       syncStateFromInputs();
       updateMudlineReadout();
+      updateDepthValidationUI();
       runCalculationsEngine();
     });
   }
@@ -7136,14 +7029,7 @@ function renderCalculations() {
     waterDepthEl.addEventListener('input', () => {
       syncStateFromInputs();
       updateMudlineReadout();
-      runCalculationsEngine();
-    });
-  }
-  const condToggleEl = container.querySelector('#jackup-conductor-toggle');
-  if (condToggleEl) {
-    condToggleEl.addEventListener('change', () => {
-      syncStateFromInputs();
-      updateMudlineReadout();
+      updateDepthValidationUI();
       runCalculationsEngine();
     });
   }
@@ -7356,14 +7242,9 @@ function renderCalculations() {
         if (isRiserlessSubsea && ['marine-air-gap', 'marine-water-depth', 'riserlength-calc', 'choke-len-calc', 'air-gap-calc', 'water-depth-calc'].includes(input.id)) {
           return;
         }
-        // When zero-shoe spud mode is active (Land > 20", Jackup > 30", Riserless > 30"), blank Shoe TVD / Shoe MD counts as 0
+        // When zero-shoe spud mode is active (Land > 20", Jackup >= 30", Riserless >= 30"), blank Shoe TVD / Shoe MD counts as 0
         if (isZeroShoeAllowed && ['shoe-tvd-calc', 'shoe-md-calc'].includes(input.id)) {
           return;
-        }
-        // On Jackup >= 36", Air Gap & Water Depth may be left blank in zero-shoe spud mode (open hole from 0m RKB) or filled for mudline reference
-        if (currentFlowType === 'surface' && currentRigType === 'JACKUP' && isZeroShoeAllowed && ['air-gap-calc', 'water-depth-calc'].includes(input.id)) {
-          const sMdV = WellControlEngine.parseCleanDepthNum(shoeMEl ? shoeMEl.value : '');
-          if (!Number.isFinite(sMdV) || sMdV === 0) return;
         }
 
         if (input.value === '' || input.value === null || input.value === undefined) {
@@ -7377,6 +7258,21 @@ function renderCalculations() {
       if (hasError) {
         showToast("Required input missing");
         return;
+      }
+
+      if (currentFlowType === 'surface' && WellControlEngine.isJackupTopHole({ flowType: 'surface', rigType: currentRigType, holeSize: currentHoleSizeNum })) {
+        const agV = WellControlEngine.parseCleanDepthNum(airGapEl ? airGapEl.value : '');
+        const wdV = WellControlEngine.parseCleanDepthNum(waterDepthEl ? waterDepthEl.value : '');
+        if (!Number.isFinite(agV) || agV <= 0) {
+          if (airGapEl) airGapEl.style.border = '2px solid var(--accent-color)';
+          showToast(t('Air Gap must be greater than 0', 'Air Gap must be greater than 0'));
+          return;
+        }
+        if (!Number.isFinite(wdV) || wdV <= 0) {
+          if (waterDepthEl) waterDepthEl.style.border = '2px solid var(--accent-color)';
+          showToast(t('Water Depth must be greater than 0', 'Water Depth must be greater than 0'));
+          return;
+        }
       }
 
       if (isRiserlessSubsea && !validateMarineElevations()) {
@@ -7597,8 +7493,8 @@ function runCalculationsEngine() {
     isWithRiser,
     holeSize: engineHoleSizeNum,
     seabedDepth: isRiserless ? inputs.marineSeabedDepth : '',
-    waterDepth: isWithRiser ? inputs.waterDepth : '',
-    airGap: isWithRiser ? inputs.airGap : '',
+    waterDepth: isWithRiser ? inputs.waterDepth : (WellControlEngine.isJackupTopHole({ flowType: state.flowType || 'surface', rigType: state.rigType || 'LAND', holeSize: engineHoleSizeNum }) ? inputs.waterDepth : ''),
+    airGap: isWithRiser ? inputs.airGap : (WellControlEngine.isJackupTopHole({ flowType: state.flowType || 'surface', rigType: state.rigType || 'LAND', holeSize: engineHoleSizeNum }) ? inputs.airGap : ''),
     riserLength: isWithRiser ? inputs.riserLength : '',
     unitLabel: isBblFt ? 'ft' : 'm',
     requirePositive: false
@@ -7951,25 +7847,28 @@ function runCalculationsEngine() {
   let openRiserVolume = 0;
   let chokeVolume = 0;
   let annularVolBelowBop = 0;
-  let condVol = 0;
-  let casVol = 0;
-  let mudlineDepthM = 0;
-  let airGapM = 0;
-  let waterDepthM = 0;
-  let hasConductorSplit = false;
   let isSurfaceZeroShoe = false;
+  let isJackupSeabedReturn = false;
+  let surfaceReturnTop = 0;
   let surfaceOhTop = shoeMD;
 
   if (state.flowType === 'surface') {
     const isJackup = state.rigType === 'JACKUP';
     const holeSizeVal = parseFloat(state.selectedHoleSize || state.customHoleSize) || 0;
+    const isJackupTopHole = WellControlEngine.isJackupTopHole({
+      flowType: 'surface',
+      rigType: state.rigType || 'LAND',
+      holeSize: holeSizeVal
+    });
     isSurfaceZeroShoe = shoeMD <= 0 && WellControlEngine.isZeroShoeAllowedHole({
       flowType: 'surface',
       rigType: state.rigType || 'LAND',
       holeSize: holeSizeVal
     });
-    const jackupSeabedElev = isJackup ? (toMeters(inputs.airGap || 0) + toMeters(inputs.waterDepth || 0)) : 0;
-    surfaceOhTop = isSurfaceZeroShoe ? (jackupSeabedElev > 0 ? Math.min(holeMD, jackupSeabedElev) : 0) : shoeMD;
+    const jackupSeabedElev = (isJackup && isJackupTopHole) ? (toMeters(inputs.airGap || 0) + toMeters(inputs.waterDepth || 0)) : 0;
+    surfaceReturnTop = (isJackupTopHole && jackupSeabedElev > 0) ? Math.min(holeMD, jackupSeabedElev) : 0;
+    isJackupSeabedReturn = isJackupTopHole && surfaceReturnTop > 0;
+    surfaceOhTop = isSurfaceZeroShoe ? surfaceReturnTop : shoeMD;
 
     // Open Hole interval: [surfaceOhTop, Hole MD]
     const dcInOH = getIntersect(dcStart, dcEnd, surfaceOhTop, holeMD);
@@ -7986,57 +7885,19 @@ function runCalculationsEngine() {
       (hwdpInOH * ohHwdpCap) +
       (dp3InOH * ohDpCap3) + (dp2InOH * ohDpCap2) + (dpInOH * ohDpCap);
 
-    // Casing interval: [0, Shoe MD] (0 when no prior casing installed in spud/top-hole mode)
-    const hasConductor = !isSurfaceZeroShoe && isJackup && holeSizeVal >= 36 && inputs.hasSurfaceConductor;
-    const mudlineDepth = hasConductor ? (toMeters(inputs.airGap || 0) + toMeters(inputs.waterDepth || 0)) : 0;
-    const condCap = (ref.conductorAnnular !== undefined && ref.conductorAnnular !== null) ? ref.conductorAnnular : casDpCap;
-
+    // Casing interval: [surfaceReturnTop, Shoe MD] (return always goes to seabed Mudline on Jackup >= 30"; 0 when zeroShoeMode)
     if (isSurfaceZeroShoe) {
       casingAnnularVolume = 0;
-      condVol = 0;
-      casVol = 0;
-      hasConductorSplit = false;
-    } else if (hasConductor && mudlineDepth > 0 && mudlineDepth < shoeMD) {
-      hasConductorSplit = true;
-      mudlineDepthM = mudlineDepth;
-      airGapM = toMeters(inputs.airGap || 0);
-      waterDepthM = toMeters(inputs.waterDepth || 0);
-
-      // Conductor interval [0, mudlineDepth]
-      const dcInCond = getIntersect(dcStart, dcEnd, 0, mudlineDepth);
-      const dc2InCond = getIntersect(dc2Start, dc2End, 0, mudlineDepth);
-      const dc3InCond = getIntersect(dc3Start, dc3End, 0, mudlineDepth);
-      const hwdpInCond = getIntersect(hwdpStart, hwdpEnd, 0, mudlineDepth);
-      const dp3InCond = getIntersect(dp3Start, dp3End, 0, mudlineDepth);
-      const dp2InCond = getIntersect(dp2Start, dp2End, 0, mudlineDepth);
-      const dpInCond = getIntersect(dpStart, dpEnd, 0, mudlineDepth);
-
-      condVol = (dcInCond * condCap) + (dc2InCond * condCap) + (dc3InCond * condCap) +
-        (hwdpInCond * condCap) +
-        (dp3InCond * condCap) + (dp2InCond * condCap) + (dpInCond * condCap);
-
-      // Casing interval [mudlineDepth, shoeMD]
-      const dcInCas = getIntersect(dcStart, dcEnd, mudlineDepth, shoeMD);
-      const dc2InCas = getIntersect(dc2Start, dc2End, mudlineDepth, shoeMD);
-      const dc3InCas = getIntersect(dc3Start, dc3End, mudlineDepth, shoeMD);
-      const hwdpInCas = getIntersect(hwdpStart, hwdpEnd, mudlineDepth, shoeMD);
-      const dp3InCas = getIntersect(dp3Start, dp3End, mudlineDepth, shoeMD);
-      const dp2InCas = getIntersect(dp2Start, dp2End, mudlineDepth, shoeMD);
-      const dpInCas = getIntersect(dpStart, dpEnd, mudlineDepth, shoeMD);
-
-      casVol = (dcInCas * casDcCap) + (dc2InCas * casDcCap2) + (dc3InCas * casDcCap3) +
-        (hwdpInCas * casHwdpCap) +
-        (dp3InCas * casDpCap3) + (dp2InCas * casDpCap2) + (dpInCas * casDpCap);
-
-      casingAnnularVolume = condVol + casVol;
     } else {
-      const dcInCas = getIntersect(dcStart, dcEnd, 0, shoeMD);
-      const dc2InCas = getIntersect(dc2Start, dc2End, 0, shoeMD);
-      const dc3InCas = getIntersect(dc3Start, dc3End, 0, shoeMD);
-      const hwdpInCas = getIntersect(hwdpStart, hwdpEnd, 0, shoeMD);
-      const dp3InCas = getIntersect(dp3Start, dp3End, 0, shoeMD);
-      const dp2InCas = getIntersect(dp2Start, dp2End, 0, shoeMD);
-      const dpInCas = getIntersect(dpStart, dpEnd, 0, shoeMD);
+      const casTop = surfaceReturnTop;
+      const casBottom = Math.max(casTop, shoeMD);
+      const dcInCas = getIntersect(dcStart, dcEnd, casTop, casBottom);
+      const dc2InCas = getIntersect(dc2Start, dc2End, casTop, casBottom);
+      const dc3InCas = getIntersect(dc3Start, dc3End, casTop, casBottom);
+      const hwdpInCas = getIntersect(hwdpStart, hwdpEnd, casTop, casBottom);
+      const dp3InCas = getIntersect(dp3Start, dp3End, casTop, casBottom);
+      const dp2InCas = getIntersect(dp2Start, dp2End, casTop, casBottom);
+      const dpInCas = getIntersect(dpStart, dpEnd, casTop, casBottom);
 
       casingAnnularVolume = (dcInCas * casDcCap) + (dc2InCas * casDcCap2) + (dc3InCas * casDcCap3) +
         (hwdpInCas * casHwdpCap) +
@@ -8414,31 +8275,10 @@ function runCalculationsEngine() {
     })
   ];
 
-  if (hasConductorSplit) {
-    const casMudlineStrokes = effectivePumpOutput > 0 ? (casVol / effectivePumpOutput) : 0;
-    const condStrokes = effectivePumpOutput > 0 ? (condVol / effectivePumpOutput) : 0;
-    surfaceCards.push(
-      buildSegCard({
-        title: t('Casing Below Mudline (Mudline to Shoe)', 'Casing Below Mudline (Mudline to Shoe)'),
-        tag: 'C₁',
-        subtitle: fmtRange(mudlineDepthM, shoeMD),
-        volLiters: casVol,
-        stks: casMudlineStrokes
-      }),
-      buildSegCard({
-        title: t('Surface Conductor Annulus (RKB to Mudline)', 'Surface Conductor Annulus (RKB to Mudline)'),
-        tag: 'C₂',
-        subtitle: `${fmtRange(0, mudlineDepthM)} &bull; ${t('Air Gap', 'Air Gap')} ${fmtDepthVal(airGapM)} ${dUnitLbl} + ${t('Water Depth', 'Water Depth')} ${fmtDepthVal(waterDepthM)} ${dUnitLbl}`,
-        volLiters: condVol,
-        stks: condStrokes
-      })
-    );
-  }
-
   surfaceCards.push(
     isSurfaceZeroShoe
       ? buildWcSegmentCardHtml({
-          title: t('Cased Hole Annulus (Shoe to Surface)', 'Cased Hole Annulus (Shoe to Surface)'),
+          title: isJackupSeabedReturn ? t('Cased Hole Annulus (Shoe to Seabed)', 'Cased Hole Annulus (Shoe to Seabed)') : t('Cased Hole Annulus (Shoe to Surface)', 'Cased Hole Annulus (Shoe to Surface)'),
           tag: 'C',
           subtitle: surfaceOhTop > 0
             ? t('No prior casing set (Open hole from seabed)', 'No prior casing set (Open hole from seabed)')
@@ -8454,18 +8294,16 @@ function runCalculationsEngine() {
           timeSecondary: ''
         })
       : buildSegCard({
-          title: t('Cased Hole Annulus (Shoe to Surface)', 'Cased Hole Annulus (Shoe to Surface)'),
+          title: isJackupSeabedReturn ? t('Cased Hole Annulus (Shoe to Seabed)', 'Cased Hole Annulus (Shoe to Seabed)') : t('Cased Hole Annulus (Shoe to Surface)', 'Cased Hole Annulus (Shoe to Surface)'),
           tag: 'C',
-          subtitle: shoeMD > 0
-            ? (hasConductorSplit ? `${fmtRange(0, shoeMD)} &bull; C₁ + C₂` : fmtRange(0, shoeMD))
-            : '-',
+          subtitle: shoeMD > 0 ? fmtRange(surfaceReturnTop, Math.max(surfaceReturnTop, shoeMD)) : '-',
           volLiters: casedHoleVolLiters,
           stks: shoeToSurfaceStrokes
         }),
     buildSegCard({
-      title: t('Total Annulus (Bottoms-Up)', 'Total Annulus (Bottoms-Up)'),
+      title: isJackupSeabedReturn ? t('Bottoms-Up to Seabed (Annulus)', 'Bottoms-Up to Seabed (Annulus)') : t('Total Annulus (Bottoms-Up)', 'Total Annulus (Bottoms-Up)'),
       tag: 'B + C',
-      subtitle: fmtRange(isSurfaceZeroShoe ? surfaceOhTop : 0, holeMD),
+      subtitle: fmtRange(surfaceReturnTop, holeMD),
       volLiters: annularVolume,
       stks: bottomsUpStrokes
     }),
@@ -10046,7 +9884,7 @@ function renderKillDataSheet() {
           seawaterDensity_ppg: fromDisplayMw(parseFloat(document.getElementById('kd-seawater-density')?.value || 0)),
           rkbGroundElevation: state.calcInputs.rkbGroundElevation || null,
           depthBelowMudline_m: state.calcInputs.depthBelowMudline_m || null,
-          hasSurfaceConductor: !!state.calcInputs.hasSurfaceConductor,
+          hasSurfaceConductor: false,
           influxGradientPsiFt: lastCalcResults.kickData.influxGradient_psi_ft,
           influxDensityPpg: lastCalcResults.kickData.influxDensity_ppg,
           influxClassification: lastCalcResults.kickData.classification,
